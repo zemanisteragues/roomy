@@ -1,0 +1,92 @@
+.city-v3 {
+  --lime: #f6cd7e;
+}
+.city-v3 .shade {
+  background: linear-gradient(#0c151e88, transparent 17%, transparent 65%, #0a121d14 74%, #0d121cb0);
+}
+.city-v3 .brand small,
+.city-v3 .objective kbd {
+  border-color: #f6cd7e8f;
+  background: #221b1266;
+}
+.city-v3 .building-pin span {
+  background: #131a21eb;
+  font-weight: 600;
+}
+.city-v3 .building-pin i:after {
+  box-shadow: 0 0 0 5px #f6cd7e40;
+}
+.city-v3 .glass {
+  background: #111821c9;
+  border-color: #ffffff38;
+}
+.city-v3 .tour-btn.running,
+.city-v3 article {
+  background: #121921ea;
+}
+.city-v3 .map-choice button[aria-pressed='true'] {
+  background: #f6cd7e21;
+}
+.city-v3 .clean-view {
+  position: absolute;
+  right: calc(var(--pad) + 263px);
+  top: var(--edge);
+  z-index: 1;
+}
+.city-v3 .clean-view svg {
+  width: 19px;
+  height: 19px;
+  stroke-width: 1.65;
+}
+.city-v3.immersive > :is(header, .spaces, .bottom, .city-map, .building-pin, .objective, .shade, .joystick) {
+  display: none;
+}
+.city-v3.immersive .clean-view {
+  right: var(--pad);
+  opacity: 0;
+  transition: opacity 0.2s;
+}
+.city-v3.immersive .clean-view:hover,
+.city-v3.immersive .clean-view:focus-visible {
+  opacity: 1;
+}
+.city-v3 .tools .icons button {
+  width: 41px;
+}
+.city-v3 .city-map {
+  background: #141b20c9;
+}
+@media (max-width: 1050px) {
+  .city-v3 .clean-view {
+    top: calc(var(--edge) + 55px);
+    right: var(--pad);
+  }
+}
+@media (max-width: 760px), (pointer: coarse) {
+  .city-v3 .clean-view {
+    top: calc(var(--edge) + 46px);
+    right: var(--pad);
+  }
+  .city-v3 .tools button {
+    white-space: nowrap;
+    font-size: 13px;
+    gap: 5px;
+  }
+  .city-v3 .switch button {
+    padding: 0 12px;
+  }
+  .city-v3.immersive .clean-view {
+    opacity: 0.4;
+  }
+  .city-v3 .tools .icons button {
+    width: 33px;
+  }
+}
+@media (max-width: 370px) {
+  .city-v3 .switch button {
+    padding: 0 8px;
+  }
+  .city-v3 .tools svg {
+    width: 16px;
+  }
+}
