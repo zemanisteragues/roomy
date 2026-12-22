@@ -30,15 +30,16 @@ From `room-explorer`, run `npm run dev` and open [v006](http://127.0.0.1:3000/v0
 
 [Watch the tour](screenshots/v006/tour.mp4) · [Map](screenshots/v006/map.jpg) · [Downhill drive](screenshots/v006/drive.jpg) · [Dorchester Heights](screenshots/v006/dorchester.jpg) · [Boston Common](screenshots/v006/common.jpg) · [Fort Point bridge](screenshots/v006/bridge.jpg) · [Apartment](screenshots/v006/apartment.jpg) · [Phone](screenshots/v006/mobile.jpg)
 
-Follow the new car down Beacon Street [at 54 km/h](screenshots/v006/cruise.jpg), [check the brake lights](screenshots/v006/brake.jpg) or [sprint down Dorchester Heights](screenshots/v006/sprint.jpg) in third person.
+Drive [I‑93 North](screenshots/v006/interstate.jpg) or follow [Frontage Road along the water](screenshots/v006/frontage-cruise.jpg). Follow the new car down Beacon Street [at 54 km/h](screenshots/v006/cruise.jpg), [check the brake lights](screenshots/v006/brake.jpg) or [sprint down Dorchester Heights](screenshots/v006/sprint.jpg) in third person.
 
 ![Facing downhill from Beacon Hill in v006](screenshots/v006/beacon-hill.jpg)
 
 Back Bay and UMass Boston now share one continuous 6.8 km × 6.6 km map. The route between those two stops runs about 6.94 km along the in-game streets. You can make the whole trip without switching areas. The [map and terrain guide](docs/v006-map.md) explains the city data, hills, graphics and coverage limits.
 
 - Start on Beacon Hill. Walk with **WASD**, hold **Shift** to sprint, drag to look around and press **C** to switch cameras. The display shows elevation in metres and the slope in the direction you face.
-- Press **V** to drive. Use **W** to accelerate, **S** to reverse, **A/D** to steer and **Space** to brake. Press **V** again to park. You can leave the road on open land.
-- Press **M** for the map. Pick one of 12 stops. Try **Dorchester Heights** for an 8% downhill grade, **Mission Hill** for high ground, **Boston Common** for the State House, **Fort Point** for the bridge or **HarborWalk** for the waterfront.
+- Press **V** to drive. Use **W** to accelerate, **S** to reverse, **A/D** to steer and **Space** to brake. Press **V** again to park. You can leave the road on open land. If you park in a travel lane, other drivers [queue behind you](screenshots/v006/parked.jpg). Pedestrians [step aside on the sidewalk](screenshots/v006/sidewalk.jpg) and turn back at cross streets. The car yields to people in its path, including when reversing.
+- Press **T** or tap the clock to change the time and weather. Try [dusk](screenshots/v006/dusk.jpg), [rain at night](screenshots/v006/rain.jpg), [snow](screenshots/v006/snow.jpg) or [fog](screenshots/v006/fog.jpg). Turn on **Day cycle** for a full day in 12 minutes of play. The browser saves your choices. Conditions are simulated locally.
+- Press **M** for the map. Pick one of 13 stops. Choose **Broadway** to drive across the [regraded bridge](screenshots/v006/broadway.jpg). Try **Dorchester Heights** for a 9% downhill grade, **Mission Hill** for high ground, **Boston Common** for the State House, **Fort Point** for the bridge or **HarborWalk** for the waterfront.
 - Select a home on the map. The amber line suggests a route you can drive yourself. **Go to door** takes you to the entrance. Walk forward to open the door and ride the lift, or choose **Fast travel** to go straight inside.
 - Use **Add home** to attach a stitched 2:1 panorama to a building. Only buildings with photos have interiors. The five sample homes illustrate the experience and make no claims about rental availability.
 
