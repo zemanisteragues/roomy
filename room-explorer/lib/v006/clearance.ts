@@ -1,0 +1,49 @@
+import type { Point } from '../navigation';
+import { halfLength, halfWidth } from '../v005/traffic';
+
+export type Person = { x: number; z: number };
+export type Vehicle = { p: Point; yaw: number };
+
+// Allow room for shoulders, backpacks and swinging arms on both characters.
+const radius = 0.42;
+export const passingDistance = radius + 0.34;
+
+// Work in the car's coordinates so that passing the end of a rotated
+// bumper does not collide with an empty corner of its world-space bounds.
+export function besideCar({ p, yaw }: Vehicle, { x, z }: Person) {
+  const dx = x - p[0],
+    dz = z - p[1];
+  if (Math.abs(dx) > 4 || Math.abs(dz) > 4) return false;
+  const s = Math.sin(yaw),
+    c = Math.cos(yaw);
+  const side = Math.max(0, Math.abs(dx * c + dz * s) - halfWidth);
+  const end = Math.max(0, Math.abs(dx * s - dz * c) - halfLength);
+  return side * side + end * end < radius * radius;
+}
+
+// The same nearby positions drive the player's walking, vehicle placement,
+// approach braking and the last clearance check during a turn or skid.
+export class PedestrianClearance {
+  readonly nearby: Person[] = [];
+  blocksFoot([x, z]: Point) {
+    return this.nearby.some((p) => (x - p.x) ** 2 + (z - p.z) ** 2 < passingDistance ** 2);
+  }
+  blocksCar(p: Point, yaw: number) {
+    const car = { p, yaw };
+    return this.nearby.some((person) => besideCar(car, person));
+  }
+  speedLimit([x, z]: Point, yaw: number, reverse: boolean) {
+    const s = Math.sin(yaw),
+      c = Math.cos(yaw);
+    let gap = Infinity;
+    for (const person of this.nearby) {
+      const dx = person.x - x,
+        dz = person.z - z;
+      const along = (dx * s - dz * c) * (reverse ? -1 : 1);
+      if (along <= 0 || Math.abs(dx * c + dz * s) > halfWidth + radius) continue;
+      gap = Math.min(gap, along - halfLength - radius - 0.36);
+    }
+    // Give the walker time to clear the lane and leave space at rest.
+    return Math.sqrt(2 * 9 * Math.max(0, gap));
+  }
+}

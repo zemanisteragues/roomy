@@ -1,6 +1,8 @@
 import { vehicle, type TrafficCar } from '../v002/traffic';
 import type { Point } from '../navigation';
-import { TrafficSimulation } from '../v005/traffic';
+import { PedestrianClearance } from './clearance';
+import { sidewalks } from './sidewalks';
+import { TrafficSimulation, halfLength, halfWidth, isTraffic } from '../v005/traffic';
 import { length } from '../v005/site';
 import type { City, Street } from './city';
 
@@ -29,10 +31,38 @@ function place(c: Driver) {
   c.z = z - Math.sin(c.yaw) * 1.72;
 }
 
+// Test the two oriented rectangles, including diagonal parking on curves.
+// Traffic yaw is the inverse of the player's heading.
+export function parkedOverlap(c: TrafficCar, parked: NonNullable<TrafficSimulation['parkedPlayer']>) {
+  return overlaps(c, ...parked.p, parked.yaw, halfWidth, halfLength);
+}
+
+function overlaps(c: TrafficCar, x: number, z: number, yaw: number, hw: number, hl: number) {
+  const dx = x - c.x,
+    dz = z - c.z;
+  if (Math.abs(dx) > 7 || Math.abs(dz) > 7) return false;
+  const u = Math.cos(c.yaw),
+    v = Math.sin(c.yaw),
+    a = Math.cos(yaw),
+    b = Math.sin(yaw);
+  const parallel = Math.abs(u * a - v * b),
+    cross = Math.abs(v * a + u * b);
+  const w = c.width / 2 + 0.12,
+    l = c.length / 2 + 0.12;
+  return (
+    Math.abs(u * dx - v * dz) < w + hw * parallel + hl * cross &&
+    Math.abs(v * dx + u * dz) < l + hl * parallel + hw * cross &&
+    Math.abs(a * dx + b * dz) < hw + w * parallel + l * cross &&
+    Math.abs(b * dx - a * dz) < hl + l * parallel + w * cross
+  );
+}
+
 // Traffic stays on the surveyed polylines. Keep nearby cars across cell
 // boundaries and only introduce new ones outside the visible 152 m range.
 export class BostonTraffic extends TrafficSimulation {
   override readonly terrain: City['terrain'];
+  override readonly pedestrians = new PedestrianClearance();
+  readonly walkers: ReturnType<typeof sidewalks>;
   private readonly byStreet = new Map<Street, Lane[]>();
   private readonly exits = new Map<string, Lane[]>();
   private drivers: Driver[] = [];
@@ -42,6 +72,7 @@ export class BostonTraffic extends TrafficSimulation {
   constructor(private city: City) {
     super();
     this.terrain = city.terrain;
+    this.walkers = sidewalks(city);
     this.cars.length = 0;
     for (const street of city.streets) {
       if (city.roadWidth(street.name) < 6 || street.path.length < 2 || /tunnel|ramp/i.test(street.name))
@@ -109,6 +140,7 @@ export class BostonTraffic extends TrafficSimulation {
           if (
             distance < (reset ? 14 : 155) ||
             distance > 225 ||
+            (this.parkedPlayer && parkedOverlap(c, this.parkedPlayer)) ||
             !this.city.onLand(c.x, c.z) ||
             this.city.obstructed(c.x, c.z, 1.3)
           )
@@ -138,44 +170,105 @@ export class BostonTraffic extends TrafficSimulation {
     }
     return best;
   }
-  override drive(dt: number, p: Point) {
-    this.advance(dt, { x: p[0], z: p[1], radius: 1.65 });
+  // Keep recoil with its driver. The original grid's skid controller moves
+  // along world axes, whereas these cars must track their own curved lane.
+  override push(car: Parameters<TrafficSimulation['push']>[0], delta: number) {
+    if (!isTraffic(car)) return;
+    car.speed = Math.max(-9, Math.min(17, car.speed + delta));
+    car.braking = true;
   }
-  override advance(dt: number, player: Parameters<TrafficSimulation['advance']>[1]) {
+  override drive(dt: number, p: Point, yaw: number) {
+    this.advance(dt, { x: p[0], z: p[1] }, yaw);
+  }
+  override advance(dt: number, player: Parameters<TrafficSimulation['advance']>[1], yaw?: number) {
+    if (!(dt > 0) || !Number.isFinite(dt)) return;
     this.elapsed += dt;
     if (!player) return;
     const pos: Point = [player.x, player.z];
     if (this.elapsed >= this.refill || length(pos, this.last) > 35) this.populate(pos);
+    this.walkers.update(...pos);
+    const vehicle = yaw === undefined ? this.parkedPlayer : { p: pos, yaw };
+    const pedestrians = [];
+    const nearby = this.pedestrians.nearby;
+    nearby.length = 0;
+    for (const path of this.walkers.routes) {
+      const p = path.step(this.elapsed, dt, yaw === undefined ? pos : null, vehicle);
+      const d2 = (p.x - pos[0]) ** 2 + (p.z - pos[1]) ** 2;
+      if (d2 < 121 ** 2) pedestrians.push(p);
+      if (d2 < 24 ** 2) nearby.push(p);
+    }
     for (const c of this.drivers) {
       const sin = Math.sin(c.yaw),
         cos = Math.cos(c.yaw);
       let gap = 80;
-      const avoid = (x: number, z: number, r: number) => {
+      const avoid = (x: number, z: number, r: number, front = r) => {
         const dx = x - c.x,
           dz = z - c.z,
           along = -sin * dx - cos * dz;
-        if (along > 0 && along < 26 && Math.abs(cos * dx - sin * dz) < 1.2 + r)
-          gap = Math.min(gap, along - 3.35 - r);
+        if (along > 0 && along < 26 && Math.abs(cos * dx - sin * dz) < c.width / 2 + 0.24 + r)
+          gap = Math.min(gap, along - c.length / 2 - 0.86 - front);
       };
-      avoid(...pos, player.radius ?? 0.3);
-      for (const other of this.drivers) if (c !== other) avoid(other.x, other.z, 2);
+      // Let a following driver see the pavement past the player's rear
+      // bumper. The old circular proxy stopped even tall vans under the eye.
+      if (yaw === undefined) avoid(...pos, player.radius ?? 0.3);
+      if (vehicle) {
+        const parallel = Math.abs(Math.cos(c.yaw + vehicle.yaw)),
+          cross = Math.abs(Math.sin(c.yaw + vehicle.yaw));
+        const following = yaw === undefined ? 0 : 3.35;
+        avoid(
+          ...vehicle.p,
+          halfWidth * parallel + halfLength * cross,
+          halfLength * parallel + halfWidth * cross + following,
+        );
+      }
+      for (const p of pedestrians) avoid(p.x, p.z, 0.39);
+      for (const other of this.drivers)
+        if (c !== other) avoid(other.x, other.z, other.width / 2 + 0.22, other.length / 2);
       const target = Math.min(c.cruise, Math.sqrt(9 * Math.max(0, gap)));
-      c.braking = c.speed > target + 0.2;
-      c.speed += Math.max(-10 * dt, Math.min(3 * dt, target - c.speed));
-      const motion = dt * c.speed;
+      c.braking = c.speed > target + 0.2 || c.speed < 0;
+      if (c.speed < 0) c.speed = Math.min(0, c.speed + 12 * dt);
+      else c.speed += Math.max(-10 * dt, Math.min(3 * dt, target - c.speed));
+      const motion = Math.max(-c.at, dt * c.speed);
+      if (motion === 0) continue;
+      const oldLane = c.lane,
+        oldAt = c.at;
       c.at += motion;
       c.progress += motion;
       if (c.at >= c.lane.end) {
         const lane = this.next(c);
         if (!lane) {
           c.speed = 0;
-          c.at = c.lane.end;
+          c.progress -= motion;
+          c.at = oldAt;
           continue;
         }
         c.at -= c.lane.end;
         c.lane = lane;
       }
       place(c);
+      // Lane changes at polyline joins can rotate a corner sideways into
+      // an obstacle outside the previous forward cone. Reject that step.
+      if (
+        (vehicle && parkedOverlap(c, vehicle)) ||
+        this.drivers.some((o) => o !== c && overlaps(c, o.x, o.z, -o.yaw, o.width / 2, o.length / 2)) ||
+        pedestrians.some((p) => {
+          const dx = p.x - c.x,
+            dz = p.z - c.z;
+          if (Math.abs(dx) > 4 || Math.abs(dz) > 4) return false;
+          const u = Math.cos(c.yaw),
+            v = Math.sin(c.yaw);
+          return (
+            Math.abs(u * dx - v * dz) < c.width / 2 + 0.35 && Math.abs(v * dx + u * dz) < c.length / 2 + 0.35
+          );
+        })
+      ) {
+        c.lane = oldLane;
+        c.at = oldAt;
+        c.progress -= motion;
+        c.speed = 0;
+        c.braking = true;
+        place(c);
+      }
     }
   }
 }

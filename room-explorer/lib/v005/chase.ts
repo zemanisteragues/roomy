@@ -1,3 +1,4 @@
+import type { TrafficCar } from '../v002/traffic';
 import { outsideBlocked } from './outskirts';
 import { blocked, grid } from './site';
 
@@ -56,8 +57,44 @@ function clearance(
   return limit;
 }
 
+// Sweep the line of sight against traffic as well as static structures.
+// The camera pulls in before a vehicle's roof reaches the eye, and eases
+// back out when the other lane clears. Traffic yaw is opposite player yaw.
+export function trafficClearance(
+  cars: TrafficCar[],
+  x: number,
+  z: number,
+  dx: number,
+  dz: number,
+  reach: number,
+) {
+  let safe = reach;
+  for (const c of cars) {
+    const u = c.x - x,
+      v = c.z - z;
+    const along = u * dx + v * dz;
+    if (along <= 0 || along > reach + 4) continue;
+    const across = Math.abs(u * dz - v * dx);
+    if (across > 4) continue;
+    const s = Math.sin(c.yaw),
+      h = Math.cos(c.yaw);
+    const front = Math.abs(s * dx + h * dz),
+      side = Math.abs(h * dx - s * dz);
+    const gap = across - (c.width * front + c.length * side) / 2;
+    if (gap >= 1.2) continue;
+    const bumper = along - (c.length * front + c.width * side) / 2;
+    const clear = Math.max(0, bumper - 0.28);
+    const t = Math.max(0, (gap - 0.32) / 0.88);
+    safe = Math.min(safe, clear + (reach - clear) * t * t * (3 - 2 * t));
+  }
+  return safe;
+}
+
 export class ChaseCamera {
-  constructor(private readonly obstruction?: Obstruction) {}
+  constructor(
+    private readonly obstruction?: Obstruction,
+    private readonly traffic?: TrafficCar[],
+  ) {}
   private yaw: number | null = null;
   private distance = 0;
 
@@ -73,7 +110,11 @@ export class ChaseCamera {
     this.yaw = previous + Math.max(-4.5 * dt, Math.min(4.5 * dt, turn));
     const dx = -Math.sin(this.yaw),
       dz = Math.cos(this.yaw);
-    const clear = clearance(x, z, dx, dz, portrait ? 7.7 : 6.8, false, this.obstruction);
+    const reach = portrait ? 7.7 : 6.8;
+    const distance = this.traffic
+      ? Math.max(3.2, trafficClearance(this.traffic, x, z, dx, dz, reach))
+      : reach;
+    const clear = clearance(x, z, dx, dz, distance, false, this.obstruction);
     // Move inside the safe distance immediately, then ease back out after
     // clearing a corner. The camera keeps looking at the car as it moves.
     if (first || clear < this.distance) this.distance = clear;
@@ -86,7 +127,10 @@ export class ChaseCamera {
 // Orbit behind the walker. Keep the eye in front of any wall between the
 // character and the desired camera, with a smooth return to full distance.
 export class WalkCamera {
-  constructor(private readonly obstruction?: Obstruction) {}
+  constructor(
+    private readonly obstruction?: Obstruction,
+    private readonly traffic?: TrafficCar[],
+  ) {}
   private distance = -1;
   reset() {
     this.distance = -1;
@@ -97,7 +141,8 @@ export class WalkCamera {
     const reach = Math.hypot(orbit, shoulder);
     const dx = (-Math.sin(yaw) * orbit + Math.cos(yaw) * shoulder) / reach;
     const dz = (Math.cos(yaw) * orbit + Math.sin(yaw) * shoulder) / reach;
-    const safe = clearance(x, z, dx, dz, reach, true, this.obstruction);
+    const distance = this.traffic ? trafficClearance(this.traffic, x, z, dx, dz, reach) : reach;
+    const safe = clearance(x, z, dx, dz, distance, true, this.obstruction);
     if (this.distance < 0 || this.distance > safe) this.distance = safe;
     else this.distance += (safe - this.distance) * (1 - Math.exp(-dt * 6));
     const back = this.distance;

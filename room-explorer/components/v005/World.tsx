@@ -71,8 +71,14 @@ const proj = new T.Vector3();
 function Rig({ j, homes, room, controls, pin, report, paused }: Props) {
   const cam = useThree((s) => s.camera) as T.PerspectiveCamera;
   const walker = useRef<T.Group>(null);
-  const follow = useMemo(() => new WalkCamera(j.campus?.obstructed), [j]);
-  const chase = useMemo(() => new ChaseCamera(j.campus?.obstructed), [j]);
+  const follow = useMemo(
+    () => new WalkCamera(j.campus?.obstructed, isCity(j.campus) ? j.traffic.cars : undefined),
+    [j],
+  );
+  const chase = useMemo(
+    () => new ChaseCamera(j.campus?.obstructed, isCity(j.campus) ? j.traffic.cars : undefined),
+    [j],
+  );
   const reducedMotion = useMemo(() => window.matchMedia('(prefers-reduced-motion: reduce)'), []);
   const gl = useThree((s) => s.gl);
   const entries = useMemo(() => entriesFor(homes, j.resolve), [homes, j]);
@@ -235,7 +241,8 @@ function Rig({ j, homes, room, controls, pin, report, paused }: Props) {
         motion.steering = j.steer;
         motion.braking =
           j.driving &&
-          (j.input.keys.has('Space') ||
+          (j.yielding ||
+            j.input.keys.has('Space') ||
             (j.speed > 0 &&
               (j.input.keys.has('KeyS') || j.input.keys.has('ArrowDown') || j.input.stick[1] > 0.1)) ||
             (j.speed < 0 &&
@@ -267,6 +274,7 @@ function Rig({ j, homes, room, controls, pin, report, paused }: Props) {
     if (j.driving) {
       const elapsed = paused.current ? 0 : Math.min(dt, 0.12) * (j.auto ? j.rate : 1);
       const eye = chase.follow(x, z, j.yaw, portrait, elapsed);
+      if (sun) cam.fov += (portrait ? 5 : 12) * (1 - T.MathUtils.smoothstep(eye.back, 3.3, 6.8));
       const height = j.ground(x, z);
       // Keep the road in view over a crest without transmitting every
       // change in grade to the camera. Retain clearance when a wall

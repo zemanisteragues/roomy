@@ -31,6 +31,9 @@ export class Journey {
   readonly traffic: TrafficSimulation;
   readonly input = newInput();
   private readonly handling = new Handling();
+  get yielding() {
+    return this.driving && this.handling.yielding;
+  }
   get impact() {
     return this.handling.impact;
   }
@@ -196,6 +199,7 @@ export class Journey {
     return tripLength(this.preview);
   }
   get hint() {
+    if (this.yielding) return 'Yielding to pedestrian';
     if (this.driving && this.assist) return this.assist;
     if (this.waiting) return this.driving ? 'Waiting for traffic' : 'Crossing · waiting for traffic';
     if (this.auto && this.driving) {
@@ -365,7 +369,12 @@ export class Journey {
           const yaw = here.yaw + delta;
           for (const d of [0, 1.6, -1.6, 3, -3]) {
             const p: Point = [here.p[0] + Math.sin(yaw) * d, here.p[1] - Math.cos(yaw) * d];
-            if (!this.campus.walkable(p) || !this.sight(this.pos, p) || contact(p, yaw, this.traffic))
+            if (
+              !this.campus.walkable(p) ||
+              !this.sight(this.pos, p) ||
+              this.traffic.pedestrians?.blocksCar(p, yaw) ||
+              contact(p, yaw, this.traffic)
+            )
               continue;
             this.pos = p;
             this.yaw = yaw;
@@ -546,7 +555,7 @@ export class Journey {
       iz = grid.indexZ(z),
       dx = Math.abs(grid.crossX(ix) - x),
       dz = Math.abs(grid.crossZ(iz) - z);
-    if (checkTraffic && this.traffic.blocked(x, z, 0.25)) return false;
+    if (checkTraffic && this.traffic.blocksStep(p)) return false;
     if (this.parked) {
       const { p, yaw } = this.parked,
         u = x - p[0],
@@ -719,7 +728,7 @@ export class Journey {
     }
     this.yaw = yaw;
     if (!drive) {
-      this.waiting = this.traffic.blocked(...p, 0.25);
+      this.waiting = this.traffic.blocksStep(p);
       if (this.waiting) {
         this.speed = 0;
         return;
@@ -741,6 +750,7 @@ export class Journey {
     }
   }
   advance() {
+    this.traffic.parkedPlayer = this.parked;
     const i = this.input,
       k = (code: string) => Number(i.keys.has(code));
     if (this.visit) {

@@ -1,3 +1,4 @@
+import type { PedestrianClearance } from '../v006/clearance';
 import type { Point } from '../navigation';
 import { vehicle, type Street, type TrafficCar } from '../v002/traffic';
 import { curb, type Parked } from '../v003/district';
@@ -136,6 +137,11 @@ export class TrafficSimulation extends StreamingTraffic {
     edges(x: number, z: number): [Point, Point][];
     props(x: number, z: number): { x: number; z: number; r: number }[];
   };
+  readonly pedestrians?: PedestrianClearance;
+  blocksStep(p: Point) {
+    return this.blocked(...p, 0.25) || !!this.pedestrians?.blocksFoot(p);
+  }
+  parkedPlayer: { p: Point; yaw: number } | null = null;
   crossingGap = Infinity;
 
   // Extra velocity along the vehicle's own axis after a bumper strike.

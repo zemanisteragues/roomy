@@ -259,12 +259,14 @@ function deflect(other: Parked, { nx, nz }: Contact, laneNormal: number, angle: 
 // model. During an impact the tyres can slip independently of the heading.
 export class Handling {
   impact: Impact | null = null;
+  yielding = false;
   impulse = 0;
   slide = 0;
   spin = 0;
   private sequence = 0;
   private deflection?: ReturnType<typeof deflect>;
   reset() {
+    this.yielding = false;
     this.impact = null;
     this.deflection = undefined;
     this.spin = this.slide = this.impulse = 0;
@@ -284,6 +286,15 @@ export class Handling {
     const recoil = this.impact?.kind === 'solid' && this.impact.time < 0.16 && this.impact.speed > 3;
     if (brake) speed = approach(speed, 0, 15);
     else if (!recoil) speed = approach(speed, target, target ? 6 : 4);
+    this.yielding = false;
+    const people = traffic.pedestrians;
+    if (people?.nearby.length && speed) {
+      const limit = people.speedLimit(pos, yaw, speed < 0);
+      if (Math.abs(speed) > limit) {
+        this.yielding = true;
+        speed = Math.sign(speed) * limit;
+      }
+    }
     if (this.deflection) {
       this.deflection.time -= dt;
       if (brake || this.deflection.gear !== Math.sign(target) || this.deflection.time <= 0)
@@ -364,6 +375,13 @@ export class Handling {
         hit = contact(next, angle, traffic);
       }
       if (!hit) {
+        // A corner can swing into a walker outside the straight braking
+        // corridor. Keep the last safe pose without a crash or rebound.
+        if (people?.blocksCar(next, angle)) {
+          this.yielding = true;
+          vx = vz = this.spin = 0;
+          break;
+        }
         pos = next;
         yaw = angle;
       }
