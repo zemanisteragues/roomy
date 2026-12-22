@@ -4,13 +4,14 @@ import type { City } from '../../../lib/v006/city';
 import { canvas } from '../../v003/streets/geometry';
 import { common, type Fixture } from './fixtures';
 
-// RGB encodes asphalt, paving and traffic paint. The remaining unpainted
-// surface is grass. Alpha stores soft contact shadows. A single mask on
-// the relief mesh avoids depth fights on long grades and at intersections.
-const pavement = '#00da00',
+// Red encodes asphalt, green encodes paving and blue marks traffic paint
+// on the road or brick on the sidewalk. Unmarked terrain is grass. Alpha
+// stores occlusion. One surface keeps the detail flush on steep grades.
+const pavement = '#00c900',
   asphalt = '#ff0000',
   ivory = '#ff00ff',
-  gold = '#0000ff';
+  gold = '#0000ff',
+  brick = '#00d7ff';
 export const tileSize = 64;
 const pad = 2;
 const plazas: Point[][] = [
@@ -57,7 +58,35 @@ function trace(points: Point[], closed = false) {
   return path;
 }
 
-function markers(path: Point[], half: number, direction: string, name: string, c: CanvasRenderingContext2D) {
+function accessCover(c: CanvasRenderingContext2D) {
+  // Cast-iron cover with a set-in rim and raised checkerboard centre.
+  for (const [r, color] of [
+    [0.42, '#6b0000'],
+    [0.38, '#b20000'],
+    [0.35, '#4d0000'],
+    [0.32, '#8c0000'],
+  ] as const) {
+    c.beginPath();
+    c.fillStyle = color;
+    c.arc(0, 0, r, 0, Math.PI * 2);
+    c.fill();
+  }
+  c.rotate(0.67);
+  c.fillStyle = '#bf0000';
+  for (let i = -3; i <= 3; i++)
+    for (let k = -3; k <= 3; k++) {
+      if (i * i + k * k < 14) c.fillRect(i * 0.074 - 0.024, k * 0.074 - 0.024, 0.048, 0.048);
+    }
+}
+
+function markers(
+  path: Point[],
+  half: number,
+  direction: string,
+  name: string,
+  c: CanvasRenderingContext2D,
+  detail: boolean,
+) {
   const meter = [0];
   for (let i = 1; i < path.length; i++)
     meter.push(meter[i - 1] + Math.hypot(path[i][0] - path[i - 1][0], path[i][1] - path[i - 1][1]));
@@ -107,8 +136,30 @@ function markers(path: Point[], half: number, direction: string, name: string, c
   }
   c.lineCap = 'butt';
   for (const side of [-1, 1]) {
-    const center = direction ? 0 : half * 0.5;
-    for (const tire of [-0.75, 0.75]) stroke(side * (center + tire), 0.31, '#eb0000');
+    if (detail) {
+      // Granite curb joints and occasional storm drains, aligned to the
+      // original street so a tile boundary never restarts the pattern.
+      c.setLineDash([0.037, 1.64]);
+      stroke(side * (half + 0.21), 0.23, '#007800');
+      c.setLineDash([]);
+      for (let d = start + (side > 0 ? 4.5 : 13.8); d < end; d += 32.5) {
+        const { x, z, nx, nz } = at(d);
+        c.save();
+        c.translate(x + nx * side * (half - 0.3), z + nz * side * (half - 0.3));
+        c.rotate(Math.atan2(nz, nx));
+        c.fillStyle = '#620000';
+        c.fillRect(-0.205, -0.46, 0.41, 0.92);
+        c.fillStyle = '#b90000';
+        for (let i = 0; i < 10; i++) c.fillRect(-0.17, -0.42 + i * 0.09, 0.34, 0.036);
+        c.restore();
+      }
+    }
+    const center = direction && half < 4 ? 0 : half * 0.5;
+    if (center || side > 0)
+      for (const tire of [-0.75, 0.75]) {
+        stroke(side * (center + tire), 0.67, '#f40000');
+        stroke(side * (center + tire), 0.34, '#e60000');
+      }
     stroke(side * (half - 0.63), 0.124, ivory);
     if (!direction) stroke(side * 0.132, 0.128, gold);
   }
@@ -117,6 +168,14 @@ function markers(path: Point[], half: number, direction: string, name: string, c
     stroke(0, 0.145, ivory);
     c.setLineDash([]);
   }
+  if (detail)
+    for (let d = start + 10; d < end - 3; d += 57) {
+      const { x, z, nx, nz } = at(d);
+      c.save();
+      c.translate(x + nx * 0.28 * half, z + nz * 0.28 * half);
+      accessCover(c);
+      c.restore();
+    }
 }
 
 export function paint(city: City, fixtures: Fixture[], x: number, z: number, ppm: number) {
@@ -127,15 +186,39 @@ export function paint(city: City, fixtures: Fixture[], x: number, z: number, ppm
   c.setTransform(ppm, 0, 0, ppm, ppm * (pad - x), ppm * (pad - z));
   const half = tileSize * 0.5;
   const radius = half * Math.SQRT2 + 18;
+  // The city's spatial index returns whole 128 m cells. Reject geometry
+  // outside the paint gutter before tracing paths on each resolution change.
+  // Test the bounding box so long roads that cross both edges still appear.
+  function touches(path: Point[], margin: number) {
+    let left = Infinity,
+      top = Infinity,
+      right = -Infinity,
+      bottom = -Infinity;
+    for (const [u, v] of path) {
+      left = Math.min(left, u);
+      top = Math.min(top, v);
+      right = Math.max(right, u);
+      bottom = Math.max(bottom, v);
+    }
+    return (
+      right >= x - margin &&
+      left <= x + tileSize + margin &&
+      bottom >= z - margin &&
+      top <= z + tileSize + margin
+    );
+  }
   const streets = city
     .nearStreets(x + half, z + half, radius)
-    .filter((s) => s.path.length > 1)
+    .filter((s) => s.path.length > 1 && touches(s.path, pad + 16))
     .map((s) => ({
       ...s,
       width: city.roadWidth(s.name),
       line: trace(s.path),
     }));
-  const buildings = city.nearBuildings(x + half, z + half, radius).map((b) => trace(b.path, true));
+  const buildings = city
+    .nearBuildings(x + half, z + half, radius)
+    .filter((b) => touches(b.path, pad + 3))
+    .map((b) => trace(b.path, true));
   c.lineJoin = 'round';
   c.lineCap = 'round';
   function stroke(path: Path2D, width: number, color: string) {
@@ -148,19 +231,34 @@ export function paint(city: City, fixtures: Fixture[], x: number, z: number, ppm
     for (const poly of plazas) c.fill(trace(poly, true));
     for (const w of city.walks) if (w.path.length > 1) stroke(trace(w.path), w.width, '#00bd00');
   }
-  if (x > -2400 && x < -1870 && z > -4920 && z < -4510)
-    for (const w of common) stroke(trace(w.path), w.width, '#00b500');
-  for (const b of buildings) stroke(b, 4.6, '#00b500');
-  for (const s of streets) stroke(s.line, s.width + (s.width < 4 ? 0 : 5.2), pavement);
-  const lanes = streets.filter((s) => s.width >= 4);
-  for (const s of lanes) stroke(s.line, s.width + 0.72, '#008500');
-  for (const s of lanes) stroke(s.line, s.width + 0.58, '#00f500');
-  for (const s of lanes) stroke(s.line, s.width, '#9c0000');
-  for (const s of lanes) stroke(s.line, s.width - 0.51, asphalt);
-  if (ppm >= 4) {
-    for (const s of lanes) markers(s.path, s.width * 0.5, s.direction, s.name, c);
+  if (x > -2400 && x < -1870 && z > -4920 && z < -4510) {
+    const paths = common.map((w) => ({ path: trace(w.path), width: w.width }));
+    for (const p of paths) stroke(p.path, p.width + 0.23, '#006600');
+    for (const p of paths) stroke(p.path, p.width + 0.12, '#00ed00');
+    for (const p of paths) stroke(p.path, p.width - 0.16, brick);
   }
-  if (ppm > 8) {
+  for (const b of buildings) stroke(b, 4.6, '#00b500');
+  for (const s of streets) {
+    // In the historic blocks the shopping frontages continue all the way
+    // to the sidewalk. Derive the finish from the street, never the tile.
+    const [sx, sz] = s.path[0];
+    const historic = sx < -1800 && sz < -3700;
+    const shops = historic && /^(Newbury|Boylston|Charles) St$/.test(s.name);
+    const pavers =
+      historic && /^(Newbury|Charles|Beacon|Marlborough|Mount Vernon|Joy|Acorn|Brimmer) St$/.test(s.name);
+    const apron = s.width < 4 ? 0 : shops ? 12 : 5.2;
+    stroke(s.line, s.width + apron, pavers ? brick : pavement);
+  }
+  const lanes = streets.filter((s) => s.width >= 4);
+  for (const s of lanes) stroke(s.line, s.width + 0.78, '#007900');
+  for (const s of lanes) stroke(s.line, s.width + 0.68, '#00ff00');
+  for (const s of lanes) stroke(s.line, s.width + 0.2, '#007700');
+  for (const s of lanes) stroke(s.line, s.width, '#730000');
+  for (const s of lanes) stroke(s.line, s.width - 0.26, '#cf0000');
+  for (const s of lanes) stroke(s.line, s.width - 0.91, asphalt);
+  if (ppm >= 4) {
+    for (const s of lanes)
+      markers(s.path, s.width * 0.5, s.direction, s.name, c, !city.bridges.includes(s.id));
     // Cast-iron radial tree grates cut into pavement. Painting them into
     // the same material keeps the rings flush on a sloping sidewalk.
     for (const f of fixtures) {
@@ -172,6 +270,10 @@ export function paint(city: City, fixtures: Fixture[], x: number, z: number, ppm
       c.fillRect(-0.66, -0.66, 1.32, 1.32);
       c.fillStyle = '#950000';
       c.fillRect(-0.61, -0.61, 1.22, 1.22);
+      if (ppm <= 8) {
+        c.restore();
+        continue;
+      }
       c.strokeStyle = '#004d00';
       for (const r of [0.29, 0.56]) {
         c.beginPath();
@@ -263,30 +365,60 @@ export function surface(images: T.Texture[], mask: T.Texture, turf: T.Texture) {
           '#include <map_fragment>',
           `
       vec4 mask = texture2D(map, vMapUv);
-      float road=smoothstep(.0,.65,mask.r), walk=smoothstep(.0,.72,mask.g);
-      float yellow=smoothstep(.2,.7,(1.-mask.r)/max(.001,mask.b));
+      float dist=length(cameraPosition.xz-land.xz);
+      // Both yellow stripes and clay paving use blue. Only the latter
+      // is mixed with green, and no painted roads use the green channel.
+      float clay=smoothstep(.06,.46,mask.g);
+      float paint=mask.b*(1.-clay);
+      float tarWeight=min(1.,mask.r+paint);
+      float road=smoothstep(.025,.39,tarWeight);
+      float walk=smoothstep(.0,.58,mask.g);
+      float yellow=smoothstep(.24,.76,(1.-mask.r)/max(.001,mask.b));
       vec2 pos=land.xz*vec2(1.,-1.);
-      vec2 aUv=pos*.31, sUv=pos*.33;
+      vec2 aUv=pos*.31, sUv=pos*.265;
       mat2 turn=mat2(.8,.6,-.6,.8);
       vec2 q=turn*pos;
       vec3 base=texture2D(asphalt,aUv).rgb;
-      float grit=texture2D(asphalt,q*.55).g;
+      float grit=texture2D(asphalt,q*.49).g;
       float blades=texture2D(turf,pos*vec2(.33,.17)).r;
       float broad=texture2D(turf,q*.00068).r;
-      float dry=clamp(broad*.78+.22*texture2D(turf,pos*.0068).r,0.,1.);
+      float patches=texture2D(turf,pos*.0068).r;
+      float dry=clamp(broad*.56+patches*.44,0.,1.);
       float tufts=texture2D(turf,q*.04).r;
-      vec3 meadow=mix(vec3(.042,.087,.027),vec3(.129,.149,.045),dry);
-      meadow*=(.6+.5*blades+.3*tufts)*(.99+.032*sin(.67*q.y));
+      vec3 meadow=mix(vec3(.033,.079,.019),vec3(.147,.157,.046),dry);
+      // Different frequencies for tufts, parched soil and mower tracks.
+      float cut=sin(1.95*q.y+.26*broad);
+      meadow*=(.55+.38*blades+.52*tufts)*(1.+.052*cut);
       float edge=1.-smoothstep(.29,.72,land.y);
       meadow=mix(meadow,vec3(.29,.25,.17)*(.75+blades*.5),edge);
-      vec3 sidewalk=texture2D(stone,sUv).rgb*vec3(.85,.81,.76)*(.33+.65*mask.g);
-      vec3 street=(base*.69+.31*grit)*vec3(.54,.572,.63)*(.42+mask.r*.59)*(.84+.32*broad);
-      vec3 lines=mix(vec3(.66,.644,.604),vec3(.87,.48,.045),yellow);
-      lines*=clamp(.46+base.g*5.,.57,1.22);
+
+      vec3 paving=texture2D(stone,sUv).rgb;
+      vec3 sidewalk=paving*vec3(.84,.84,.84)*(.18+mask.g);
+      sidewalk*=.78+.29*broad+.15*patches;
+      // Staggered courses along historic sidewalks. Filter narrow mortar
+      // joints across a whole pixel before the bricks get subpixel thin.
+      vec2 brick=pos/vec2(.23,.115);
+      vec2 fw=max(fwidth(brick),vec2(.001));
+      if(clay*mask.b > .001) {
+        brick.x+=mod(floor(brick.y),2.)*.5;
+        vec2 seam=abs(fract(brick)-.5);
+        vec2 joint=smoothstep(vec2(.48,.46)-fw*.45,vec2(.48,.46)+fw*.45,seam);
+        float bond=(1.-smoothstep(.3,1.3,fw.y));
+        float patina=textureLod(turf,(floor(brick)+.5)/256.,0.).r;
+        vec3 fired=mix(vec3(.49,.223,.121),vec3(.88,.448,.27),mix(.5,patina,bond));
+        vec3 pavers=mix(fired,vec3(.38,.28,.22),max(joint.x,joint.y)*bond);
+        sidewalk=mix(sidewalk,paving*pavers*(.78+.42*patches),clay*mask.b);
+      }
+
+      vec3 aggregate=mix(base,vec3(grit),.21+.37*patches);
+      vec3 street=aggregate*vec3(.475,.511,.576)*(.16+tarWeight*.84)*(.76+.48*broad);
+      // Aggregate shows through worn striping. Fade lane paint before
+      // switching to the coarsest map which has no painted line detail.
+      vec3 lines=mix(vec3(.61,.587,.541),vec3(.85,.476,.046),yellow);
+      float wear=clamp(.21+base.g*5.1+.31*tufts,.32,1.17);
       vec3 lawn=mix(meadow,sidewalk,walk);
-      float crisp=1.-smoothstep(7.,19.,length(cameraPosition.xz-land.xz));
-      float stripe=mix(mask.b,smoothstep(.22,.78,mask.b),crisp);
-      vec3 albedo=mix(mix(lawn,street,road),lines,stripe);
+      float stripe=paint*(1.-smoothstep(43.,79.,dist));
+      vec3 albedo=mix(mix(lawn,street,road),lines, stripe*min(1.,wear));
       diffuseColor.rgb=albedo*mask.a;
     `,
         )
@@ -294,7 +426,7 @@ export function surface(images: T.Texture[], mask: T.Texture, turf: T.Texture) {
           '#include <roughnessmap_fragment>',
           `
       float roughnessFactor=mix(.955,texture2D(slab,sUv).g*.89,walk);
-      roughnessFactor=mix(roughnessFactor,texture2D(tar,aUv).g*.8,road);
+      roughnessFactor=mix(roughnessFactor,texture2D(tar,aUv).g*.76+.08*patches,road);
       roughnessFactor=clamp(roughnessFactor,.58,.99);
     `,
         )
@@ -303,7 +435,7 @@ export function surface(images: T.Texture[], mask: T.Texture, turf: T.Texture) {
           `
       vec2 grooves=mix(vec2(blades-.5,tufts-.5)*.28,texture2D(grain,sUv).rg-.5,walk);
       grooves=mix(grooves,texture2D(ridges,aUv).rg-.5,road);
-      normal=normalize(normal+mat3(viewMatrix)*vec3(grooves.x,0.,-grooves.y)*1.13);
+      normal=normalize(normal+mat3(viewMatrix)*vec3(grooves.x,0.,-grooves.y)*1.48);
     `,
         );
   };

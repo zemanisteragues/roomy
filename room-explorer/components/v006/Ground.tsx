@@ -40,6 +40,7 @@ function create(city: City, images: T.Texture[], sky: T.Texture) {
     }
     for (const mat of materials) mat.dispose();
     planting.canopy.dispose();
+    planting.sheet.dispose();
     planting.signs.dispose();
   }
   return { root, terrain, planting, harbor, dispose };

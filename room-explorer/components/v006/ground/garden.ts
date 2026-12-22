@@ -7,6 +7,7 @@ import { bench } from '../../v005/campus/ground/planting';
 import { water, sailboat } from '../../v005/campus/ground/harbor';
 import type { Fixture } from './fixtures';
 import { streetPlates } from './signs';
+import { groundCover, leavesMaterial, roundCrown } from './foliage';
 
 function bridgePanel() {
   const m = new Model();
@@ -55,8 +56,6 @@ function grove() {
   const crown = new Model();
   for (let i = 0; i < 4; i++) {
     const g = new T.PlaneGeometry(8, 7.4).rotateY((i * Math.PI) / 4).translate(0, 5.75, 0);
-    const normal = g.attributes.normal;
-    for (let j = 0; j < normal.count; j++) normal.setY(j, 0.56);
     crown.add(g);
   }
   return crown.finish();
@@ -65,21 +64,15 @@ function grove() {
 export function garden(city: City, images: T.Texture[]) {
   const [, , , , , , bark, normal, leaf, mask] = images;
   const { canopy, sheet } = leaves(leaf, mask);
-  sheet.dispose();
+  const cover = groundCover(city, sheet);
   const wood = new T.MeshStandardMaterial({ map: bark, normalMap: normal, roughness: 1, vertexColors: true });
-  const foliage = new T.MeshLambertMaterial({
-    map: canopy,
-    side: T.DoubleSide,
-    vertexColors: true,
-    alphaTest: 0.395,
-    emissive: 0x080b03,
-  });
+  const foliage = leavesMaterial(canopy);
   const metal = new T.MeshStandardMaterial({ vertexColors: true, roughness: 0.64, metalness: 0.18 });
   const maple = growTrees().map((m) => {
     m.litter.dispose();
-    return { trunk: instances(m.bark, wood, 512), crown: instances(m.crown, foliage, 512) };
+    return { trunk: instances(m.bark, wood, 512), crown: instances(roundCrown(m.crown), foliage, 512) };
   });
-  const distant = instances(grove(), foliage, 4096, false);
+  const distant = instances(roundCrown(grove()), leavesMaterial(canopy, true), 4096, false);
   const stem = instances(
     new T.CylinderGeometry(0.08, 0.18, 5.2, 5).translate(0, 2.58, 0),
     new T.MeshLambertMaterial({ color: 0x43352d }),
@@ -97,6 +90,7 @@ export function garden(city: City, images: T.Texture[]) {
     seat.mesh,
     distant.mesh,
     stem.mesh,
+    ...cover.meshes,
   ];
   for (const mesh of meshes) {
     mesh.frustumCulled = false;
@@ -153,15 +147,18 @@ export function garden(city: City, images: T.Texture[]) {
               height = 0.91 + 0.47 * random();
             const autumn = random(),
               lum = 0.88 + random() * 0.44;
-            if (autumn > 0.92) tint.setRGB(3.12, 0.61, 0.28);
-            else if (autumn > 0.75) tint.setRGB(2.7, 1.34, 0.54);
-            else tint.setRGB(0.76 + random() * 0.8, 1.24 + random() * 0.35, 0.9 + random() * 0.35);
+            if (autumn > 0.92) tint.setRGB(3.5, 0.58, 0.18);
+            else if (autumn > 0.75) tint.setRGB(2.8, 1.25, 0.37);
+            else tint.setRGB(0.62 + random() * 0.76, 1.05 + random() * 0.42, 1.04 + random() * 0.62);
             tint.multiplyScalar(lum);
             if (d < 133 ** 2 && model.trunk.mesh.count < 512) {
               model.trunk.at(f.x, y - 0.09, f.z, yaw, radius, height, radius);
               model.crown.at(f.x, y - 0.09, f.z, yaw, radius, height, radius, tint);
-            } else if (distant.mesh.count < 4096) {
+            } else if (stem.mesh.count < 4096) {
               stem.at(f.x, y - 0.1, f.z, yaw, radius, height, radius);
+            }
+            if (d < 70 ** 2) cover.plant(f, random, d);
+            if (d > 64 ** 2 && distant.mesh.count < 4096) {
               distant.at(f.x, y, f.z, yaw, radius, height, radius, tint);
             }
           }
@@ -173,7 +170,7 @@ export function garden(city: City, images: T.Texture[]) {
       if (m.instanceColor) m.instanceColor.needsUpdate = true;
     }
   }
-  return { meshes: [...meshes, plates.mesh], update, canopy, signs: plates.map };
+  return { meshes: [...meshes, plates.mesh], update, canopy, sheet, signs: plates.map };
 }
 
 export function ocean(city: City, sky: T.Texture) {
