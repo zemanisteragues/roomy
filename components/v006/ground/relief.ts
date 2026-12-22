@@ -1,0 +1,182 @@
+import * as T from 'three';
+import type { City } from '../../../lib/v006/city';
+import { paint, surface, tileSize, meadowNoise } from './paint';
+import type { Fixture } from './fixtures';
+
+const radius = 4,
+  step = 2,
+  cells = tileSize / step;
+const cacheId = (i: number, k: number) => i * 10000 + k;
+
+// Use exactly the same diagonal as city.ground, so axle contact remains
+// exact at any position even on steep slopes. Cross-tile central differences
+// make the normals identical on either side of every edge.
+export function patch(city: Pick<City, 'ground'>, x: number, z: number) {
+  const row = cells + 1,
+    count = row * row;
+  const position = new Float32Array(count * 3),
+    normal = new Float32Array(count * 3),
+    uv = new Float32Array(count * 2),
+    index = new Uint16Array(cells * cells * 6);
+  let cursor = 0;
+  for (let j = 0; j <= cells; j++)
+    for (let i = 0; i <= cells; i++) {
+      const k = i + row * j,
+        u = x + i * step,
+        v = z + j * step;
+      const a = city.ground(u - step, v) - city.ground(u + step, v),
+        b = city.ground(u, v - step) - city.ground(u, v + step),
+        n = 1 / Math.sqrt(a * a + b * b + 4 * step * step);
+      position[3 * k] = u;
+      position[3 * k + 1] = city.ground(u, v);
+      position[3 * k + 2] = v;
+      normal[3 * k] = a * n;
+      normal[3 * k + 1] = 2 * step * n;
+      normal[3 * k + 2] = b * n;
+      uv[k * 2] = i / cells;
+      uv[k * 2 + 1] = j / cells;
+      if (i === cells || j === cells) continue;
+      index[cursor++] = k;
+      index[cursor++] = k + row;
+      index[cursor++] = k + 1;
+      index[cursor++] = k + 1;
+      index[cursor++] = k + row;
+      index[cursor++] = k + row + 1;
+    }
+  const g = new T.BufferGeometry();
+  g.setAttribute('position', new T.BufferAttribute(position, 3));
+  g.setAttribute('normal', new T.BufferAttribute(normal, 3));
+  g.setAttribute('uv', new T.BufferAttribute(uv, 2));
+  g.setIndex(new T.BufferAttribute(index, 1));
+  return g;
+}
+
+// Beyond the visible pavement, draw a much lighter ring of distant relief.
+// Where a 16 m triangle meets the 2 m grid, split that edge into a triangle
+// fan instead of allowing a slit of sky to show through below the horizon.
+function distant(city: City, left: number, top: number) {
+  const stride = 16,
+    size = ((radius * 2 + 1) * tileSize) / stride,
+    border = 66,
+    n = size + 2 * border + 1;
+  const positions: number[] = [],
+    indices: number[] = [];
+  const add = (x: number, z: number) => {
+    positions.push(x, city.ground(x, z), z);
+    return positions.length / 3 - 1;
+  };
+  for (let z = -border; z <= size + border; z++)
+    for (let x = -border; x <= size + border; x++) add(left + x * stride, top + z * stride);
+  function fan(origin: number, a: number, b: number) {
+    const x = positions[a * 3],
+      z = positions[a * 3 + 2];
+    let p = a;
+    for (let offset = step; offset < stride; offset += step) {
+      const q = add(
+        x + ((positions[b * 3] - x) * offset) / stride,
+        z + ((positions[b * 3 + 2] - z) * offset) / stride,
+      );
+      indices.push(origin, p, q);
+      p = q;
+    }
+    indices.push(origin, p, b);
+  }
+  for (let z = -border; z < size + border; z++)
+    for (let x = -border; x < size + border; x++) {
+      const i = (z + border) * n + x + border;
+      const row = x >= 0 && x < size,
+        col = z >= 0 && z < size;
+      if (row && col) continue;
+      if (row && z === size) fan(i + n, i + 1, i);
+      else if (col && x === size) fan(i + 1, i, i + n);
+      else indices.push(i, i + n, i + 1);
+      if (row && z === -1) fan(i + 1, i + n, i + n + 1);
+      else if (col && x === -1) fan(i + n, i + n + 1, i + 1);
+      else indices.push(i + 1, i + n, i + n + 1);
+    }
+  const g = new T.BufferGeometry();
+  g.setAttribute('position', new T.Float32BufferAttribute(positions, 3));
+  g.setIndex(indices);
+  g.computeVertexNormals();
+  return g;
+}
+
+export function relief(city: City, images: T.Texture[]) {
+  const root = new T.Group();
+  const turf = meadowNoise();
+  const far = new T.Mesh(new T.BufferGeometry(), new T.MeshLambertMaterial({ color: 0x5f663c }));
+  root.add(far);
+  const fixtures = new Map<number, Fixture[]>();
+  for (const f of city.trees) {
+    // Include contact occlusion on both sides of a tile seam.
+    for (let i = Math.floor((f.x - 5) / tileSize); i <= Math.floor((f.x + 5) / tileSize); i++)
+      for (let k = Math.floor((f.z - 5) / tileSize); k <= Math.floor((f.z + 5) / tileSize); k++) {
+        const id = cacheId(i, k);
+        if (!fixtures.has(id)) fixtures.set(id, []);
+        fixtures.get(id)!.push(f);
+      }
+  }
+  const tiles = new Map<number, { mesh: T.Mesh<T.BufferGeometry, T.MeshStandardMaterial>; ppm: number }>();
+  function drop(id: number) {
+    const t = tiles.get(id)!;
+    t.mesh.geometry.dispose();
+    t.mesh.material.map?.dispose();
+    t.mesh.material.dispose();
+    root.remove(t.mesh);
+    tiles.delete(id);
+  }
+  const near = window.matchMedia('(pointer: coarse)').matches ? 20 : 30;
+  let cx = Infinity,
+    cz = Infinity,
+    px = Infinity,
+    pz = Infinity;
+  function update({ x, z }: T.Vector3) {
+    if ((x - px) ** 2 + (z - pz) ** 2 < 25) return;
+    px = x;
+    pz = z;
+    const a = Math.floor(x / tileSize),
+      b = Math.floor(z / tileSize);
+    if (cx !== a || cz !== b) {
+      cx = a;
+      cz = b;
+      far.geometry.dispose();
+      far.geometry = distant(city, (cx - radius) * tileSize, (cz - radius) * tileSize);
+    }
+    const old = new Set(tiles.keys());
+    for (let i = a - radius; i <= a + radius; i++)
+      for (let j = b - radius; j <= b + radius; j++) {
+        const id = cacheId(i, j),
+          t = tiles.get(id);
+        old.delete(id);
+        const u = i * tileSize,
+          v = j * tileSize;
+        const dx = Math.max(0, u - x, x - u - tileSize),
+          dz = Math.max(0, v - z, z - v - tileSize);
+        const d = dx * dx + dz * dz;
+        // A little hysteresis avoids texture churn when crossing corners.
+        const ppm =
+          d < (t?.ppm === near ? 29 : 20) ** 2 ? near : d < ((t?.ppm || 0) >= 8 ? 100 : 86) ** 2 ? 8 : 2;
+        if (t?.ppm === ppm) continue;
+        const mask = paint(city, fixtures.get(id) ?? [], u, v, ppm);
+        if (!t) {
+          const mesh = new T.Mesh(patch(city, u, v), surface(images, mask, turf));
+          mesh.receiveShadow = true;
+          root.add(mesh);
+          tiles.set(id, { mesh, ppm });
+        } else {
+          t.mesh.material.map!.dispose();
+          t.mesh.material.map = mask;
+          t.ppm = ppm;
+        }
+      }
+    for (const id of old) drop(id);
+  }
+  function dispose() {
+    far.geometry.dispose();
+    far.material.dispose();
+    turf.dispose();
+    for (const id of tiles.keys()) drop(id);
+    px = pz = cx = cz = Infinity;
+  }
+  return { root, update, dispose };
+}
