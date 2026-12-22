@@ -1,0 +1,342 @@
+.boston .brand {
+  pointer-events: auto;
+}
+.boston .brand > svg {
+  height: 36px;
+  width: 36px;
+}
+.boston .brand small {
+  font: 600 11px var(--mono);
+  letter-spacing: 0.4px;
+  border: 1px solid #ceff62a6;
+  color: var(--lime);
+  border-radius: 6px;
+  padding: 4px 7px;
+  background: #0d160b6b;
+  margin-left: 4px;
+}
+.boston .shade {
+  background: linear-gradient(#09120e99, transparent 20%, transparent 61%, #0a0e0d33 73%, #0a0d0fc4);
+}
+.boston .building-pin {
+  position: absolute;
+  top: 0;
+  left: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 0;
+  visibility: hidden;
+  transition: none;
+  filter: drop-shadow(0 3px 12px #12190947);
+}
+.building-pin span {
+  background: #19211cf5;
+  border: 1px solid #fff4;
+  box-shadow: 0 2px 16px #17190c38;
+  border-radius: 24px;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  font-size: 15px;
+  font-weight: 650;
+  padding: 10px 14px;
+}
+.building-pin svg,
+.boston .eyebrow svg,
+.boston nav [aria-pressed='true'] {
+  color: var(--lime);
+}
+.building-pin b {
+  color: var(--lime);
+  font: 500 12px var(--mono);
+  border-left: 1px solid #fff4;
+  padding-left: 9px;
+}
+.building-pin i {
+  width: 2px;
+  height: 28px;
+  background: var(--lime);
+  position: relative;
+}
+.building-pin i:after {
+  position: absolute;
+  bottom: -3px;
+  left: -4px;
+  content: '';
+  width: 10px;
+  height: 10px;
+  border-radius: 50%;
+  background: var(--lime);
+  box-shadow: 0 0 0 5px #ceff6255;
+}
+.building-pin:hover span {
+  background: #142408;
+  border-color: var(--lime);
+}
+.boston .city-map {
+  padding: 9px 9px 11px;
+  width: 200px;
+  border-radius: 18px;
+  gap: 9px;
+}
+.boston .city-map > svg {
+  border-radius: 10px;
+  width: 100%;
+  height: auto;
+  display: block;
+  aspect-ratio: 76/54;
+  background: #1e2929;
+}
+.city-map > span {
+  display: flex;
+  width: 100%;
+  align-items: center;
+  justify-content: space-between;
+  padding: 0 5px;
+  color: #f3f6ef;
+  font-size: 13px;
+  font-weight: 600;
+}
+.city-map > span svg {
+  color: var(--lime);
+}
+.city-map:hover {
+  background: #1c241f;
+}
+.boston .spaces {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+}
+.boston .eyebrow {
+  font-size: 13px;
+  letter-spacing: 1.5px;
+}
+.boston .space-title {
+  margin: 7px 0 16px;
+  gap: 9px;
+}
+.boston .space-title svg {
+  margin-top: 5px;
+}
+.boston .tour-btn {
+  background: var(--lime);
+  color: #161b11;
+  font-size: 15px;
+  border-radius: 32px;
+  padding: 13px 22px;
+  font-weight: 650;
+  gap: 10px;
+  text-shadow: none;
+}
+.tour-btn:hover {
+  filter: brightness(1.09);
+}
+.boston .tour-btn.running {
+  color: white;
+  background: #1b211ce0;
+  border: 1px solid #fff4;
+}
+.boston .tour-btn.running svg {
+  color: var(--lime);
+}
+.boston .objective {
+  position: absolute;
+  left: 50%;
+  transform: translateX(-50%);
+  bottom: calc(var(--edge) + 114px);
+  border-radius: 32px;
+  padding: 11px 17px;
+  gap: 10px;
+  font-size: 14px;
+  font-weight: 550;
+  white-space: nowrap;
+}
+.boston .objective:disabled {
+  opacity: 1;
+}
+.boston .objective b,
+.boston .objective svg,
+.boston .objective kbd {
+  color: var(--lime);
+}
+.boston .objective kbd {
+  border-color: #ceff6277;
+}
+.boston .objective:hover {
+  background: #181e1c;
+}
+.boston .tools {
+  padding: 6px;
+}
+.boston .icons:before {
+  margin-right: 2px;
+}
+.boston .loading {
+  z-index: 3;
+}
+.boston .b-map {
+  width: min(94vw, 650px);
+}
+.boston .big-boston {
+  width: 100%;
+  background: #1e2929;
+  border-radius: 16px;
+  overflow: hidden;
+  display: flex;
+  min-height: 140px;
+  aspect-ratio: 1.66;
+  max-height: 45dvh;
+}
+.boston .map-choice {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  margin-bottom: 14px;
+}
+.boston .map-choice button {
+  font-size: 13px;
+  padding: 8px 14px;
+  background: #ffffff10;
+  border-radius: 30px;
+}
+.boston .map-choice button[aria-pressed='true'] {
+  background: #ceff6221;
+  color: var(--lime);
+}
+.boston .flat-photo {
+  position: relative;
+}
+.boston .flat-photo img {
+  border-radius: 14px;
+  width: 100%;
+  height: 192px;
+  object-fit: cover;
+}
+.boston .flat-photo span {
+  position: absolute;
+  bottom: 14px;
+  left: 12px;
+  background: #101c17cc;
+  padding: 6px 10px;
+  border-radius: 7px;
+  font: 500 11px var(--mono);
+}
+.boston .b-rental .row {
+  margin-top: 14px;
+  font-size: 14px;
+}
+@media (max-width: 1000px) {
+  .boston .city-map {
+    width: 163px;
+  }
+  .boston .space-title h1 {
+    font-size: 26px;
+  }
+  .boston .objective {
+    bottom: calc(var(--edge) + 105px);
+  }
+}
+@media (max-width: 760px), (pointer: coarse) and (orientation: portrait) {
+  .boston .brand > svg {
+    width: 28px;
+    height: 28px;
+  }
+  .boston .brand small {
+    font-size: 10px;
+    padding: 4px 5px;
+    margin-left: 0;
+  }
+  .boston .city-map {
+    width: 119px;
+    padding: 6px;
+    gap: 5px;
+    border-radius: 14px;
+  }
+  .city-map > span {
+    font-size: 11px;
+  }
+  .boston .eyebrow {
+    font-size: 10px;
+    gap: 4px;
+    letter-spacing: 1px;
+  }
+  .boston .space-title {
+    margin: 6px 0 11px;
+  }
+  .boston .space-title h1 {
+    font-size: 23px;
+  }
+  .boston .tour-btn {
+    font-size: 13px;
+    padding: 10px 14px;
+    gap: 7px;
+  }
+  .boston .objective {
+    bottom: calc(242px + env(safe-area-inset-bottom));
+    font-size: 13px;
+    padding: 10px 14px;
+  }
+  .boston .joystick {
+    bottom: calc(309px + env(safe-area-inset-bottom));
+    left: 19px;
+  }
+  .boston nav .import {
+    width: 38px;
+    padding: 0;
+  }
+  .boston nav .import span {
+    display: none;
+  }
+  .boston .shade {
+    background: linear-gradient(#0a100ca8, transparent 28%, transparent 51%, #0e110f73 78%, #0c100dd9);
+  }
+  .boston .building-pin span {
+    font-size: 13px;
+    padding: 8px 10px;
+    gap: 6px;
+  }
+  .boston .building-pin b {
+    font-size: 10px;
+  }
+  .boston .building-pin i {
+    height: 22px;
+  }
+  .boston .big-boston {
+    min-height: 0;
+    aspect-ratio: 1.42;
+  }
+  .boston article {
+    padding: 17px;
+  }
+}
+@media (max-height: 540px) {
+  .boston .city-map {
+    width: 109px;
+  }
+  .boston .city-map span {
+    display: none;
+  }
+  .boston .space-title {
+    margin: 0 0 7px;
+  }
+  .boston .space-title h1 {
+    font-size: 18px;
+  }
+  .boston .objective {
+    bottom: 82px;
+    font-size: 12px;
+  }
+  .boston .tour-btn {
+    font-size: 12px;
+    padding: 9px 13px;
+  }
+  .boston .joystick {
+    bottom: 122px;
+  }
+}
+@media (max-width: 388px) {
+  .boston .full {
+    display: none;
+  }
+}
