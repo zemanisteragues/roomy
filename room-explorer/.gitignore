@@ -1,0 +1,17 @@
+node_modules/
+.next/
+*.tsbuildinfo
+.venv/
+__pycache__/
+.pytest_cache/
+backend/models/
+backend/uploads/
+*.log
+.DS_Store
+.env*
+
+.ruff_cache/
+
+.cache/
+backend/v001_store/
+backend/v004_store/
