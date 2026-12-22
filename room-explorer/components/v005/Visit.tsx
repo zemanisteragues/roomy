@@ -169,14 +169,15 @@ export default function VisitView({ j, visit: v, street, room }: Props) {
       const dpr = gl.getPixelRatio();
       target.setSize(Math.max(1, Math.floor(size.width * dpr)), Math.max(1, Math.floor(size.height * dpr)));
       const previous = gl.getRenderTarget();
-      // The street casts the exterior shadows. A preview of the lobby is
-      // unlit and must not consume the shadow update for the main pass.
-      const deferShadow = preview === 'building' && gl.shadowMap.needsUpdate;
-      if (deferShadow) gl.shadowMap.needsUpdate = false;
+      // The lobby is unlit. A house preview uses its own indoor light in
+      // Boston, so the street still needs a shadow pass after that preview.
+      const updateStreet =
+        main === 'street' && gl.shadowMap.needsUpdate && (preview === 'building' || !!j.campus?.ground);
+      if (preview === 'building') gl.shadowMap.needsUpdate = false;
       gl.setRenderTarget(target);
       gl.render(scene, eye);
       gl.setRenderTarget(previous);
-      if (deferShadow) gl.shadowMap.needsUpdate = true;
+      if (updateStreet) gl.shadowMap.needsUpdate = true;
       aperture.visible = true;
     }
     show(main);

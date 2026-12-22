@@ -23,6 +23,7 @@ import Pedestrians from '../v003/Pedestrians';
 
 import { isCity } from '../../lib/v006/isCity';
 import { groundPick } from '../../lib/v006/terrain';
+import { bostonSun } from '../../lib/v006/sun';
 const BostonScene = lazy(() => import('../v006/Scene'));
 const CampusScene = lazy(() => import('./campus/Scene'));
 export type Controls = { pick: (x: number, y: number) => void };
@@ -75,7 +76,7 @@ function Rig({ j, homes, room, controls, pin, report, paused }: Props) {
   const reducedMotion = useMemo(() => window.matchMedia('(prefers-reduced-motion: reduce)'), []);
   const gl = useThree((s) => s.gl);
   const entries = useMemo(() => entriesFor(homes, j.resolve), [homes, j]);
-  const clock = useRef({ acc: 0, last: -1, shadow: -1, stride: 0, eye: 0.14 });
+  const clock = useRef({ acc: 0, last: -1, shadow: -1, stride: 0, eye: 0.14, rise: NaN });
   const [tile, setTile] = useState({ ix: 0, iz: 0 });
   const [layer, setLayer] = useState<Mode>('walk');
   const [visit, setVisit] = useState(j.visit);
@@ -86,7 +87,15 @@ function Rig({ j, homes, room, controls, pin, report, paused }: Props) {
     panorama = useRef<T.Group>(null),
     outside = useRef<T.Group>(null);
   const target = useMemo(() => new T.Object3D(), []);
-  const motion = useMemo(() => ({ steering: 0, speed: 0 }), []);
+  const motion = useMemo(() => ({ steering: 0, speed: 0, braking: false }), []);
+  const sun = useMemo(
+    () =>
+      isCity(j.campus)
+        ? bostonSun(window.matchMedia('(pointer: coarse)').matches, gl.capabilities.maxTextureSize)
+        : null,
+    [j, gl],
+  );
+  useEffect(() => () => sun?.dispose(), [sun]);
   useEffect(() => {
     j.homes = homes;
   }, [homes, j]);
@@ -184,14 +193,17 @@ function Rig({ j, homes, room, controls, pin, report, paused }: Props) {
       (j.mode === 'photo' && !panorama.current?.children.length);
     if (holdFrame.current && !pending) k.shadow = -1;
     holdFrame.current = pending;
-    if (light.current && t.elapsedTime - k.shadow > 0.064) {
-      const streetLight = city || (j.visit && j.visit.streetDepth > -12 && j.visit.floorNumber > 1);
-      const a = streetLight ? Math.round(x / 4) * 4 : 0,
-        b = streetLight ? Math.round(z / 4) * 4 : 0;
-      const base = streetLight ? (j.campus?.ground?.(a, b) ?? 0) : 0;
-      target.position.set(a, base + 1, b);
-      if (j.campus?.ground && streetLight) light.current.position.set(a - 29, base + 58, b + 37);
-      else light.current.position.set(a + 15, 69, b - 48);
+    // Dynamic casters and the shadow camera must describe the same frame.
+    // At cruising speed a 64 ms cache left the car a metre ahead of its shadow.
+    const live = !paused.current && (j.driving || (sun && (city || !!j.visit)));
+    if (live || k.shadow < 0 || (!paused.current && t.elapsedTime - k.shadow > 0.064)) {
+      if (!sun && light.current) {
+        const street = city || (j.visit && j.visit.streetDepth > -12 && j.visit.floorNumber > 1);
+        const a = street ? Math.round(x / 4) * 4 : 0,
+          b = street ? Math.round(z / 4) * 4 : 0;
+        target.position.set(a, 1, b);
+        light.current.position.set(a + 15, 69, b - 48);
+      }
       gl.shadowMap.needsUpdate = true;
       k.shadow = t.elapsedTime;
     }
@@ -221,9 +233,17 @@ function Rig({ j, homes, room, controls, pin, report, paused }: Props) {
         );
         motion.speed = j.driving ? j.speed : 0;
         motion.steering = j.steer;
+        motion.braking =
+          j.driving &&
+          (j.input.keys.has('Space') ||
+            (j.speed > 0 &&
+              (j.input.keys.has('KeyS') || j.input.keys.has('ArrowDown') || j.input.stick[1] > 0.1)) ||
+            (j.speed < 0 &&
+              (j.input.keys.has('KeyW') || j.input.keys.has('ArrowUp') || j.input.stick[1] < -0.1)));
       }
     }
-    cam.near = 0.045;
+    // Extra depth precision for the distant windows and road markings.
+    cam.near = sun && city ? (j.driving ? 0.22 : 0.105) : 0.045;
     const third = j.mode === 'walk' && j.thirdPerson;
     if (walker.current) walker.current.visible = false;
     if (!third) follow.reset();
@@ -240,15 +260,26 @@ function Rig({ j, homes, room, controls, pin, report, paused }: Props) {
             : j.inside
               ? 66
               : 60;
-    if (!j.driving) chase.reset();
+    if (!j.driving) {
+      chase.reset();
+      k.rise = NaN;
+    }
     if (j.driving) {
       const elapsed = paused.current ? 0 : Math.min(dt, 0.12) * (j.auto ? j.rate : 1);
       const eye = chase.follow(x, z, j.yaw, portrait, elapsed);
       const height = j.ground(x, z);
-      const rise = j.campus?.ground ? T.MathUtils.clamp(j.ground(eye.x, eye.z) - height, -0.95, 0.95) : 0;
-      cam.position.set(eye.x, 3.04 + height + rise + Math.max(0, 5.5 - eye.back) * 0.4, eye.z);
+      // Keep the road in view over a crest without transmitting every
+      // change in grade to the camera. Retain clearance when a wall
+      // forces the camera up against the rear bumper.
+      const grade = sun ? T.MathUtils.clamp(j.ground(eye.x, eye.z) - height, -0.95, 0.95) : 0;
+      k.rise = Number.isNaN(k.rise) ? grade : T.MathUtils.damp(k.rise, grade, 11, elapsed);
+      const lift = Math.max(0, 5.5 - eye.back) * 0.4;
+      const lower = sun ? (portrait ? 0.57 : 0.69) * T.MathUtils.smoothstep(eye.back, 3, 6) : 0;
+      // Leave the tail lamps and wheels clear of the portrait minimap.
+      const framing = sun && portrait ? -0.012 : 0.1;
+      cam.position.set(eye.x, 3.04 - lower + height + k.rise + lift, eye.z);
       cam.rotation.set(
-        j.pitch - Math.atan2(2.3 + rise + Math.max(0, 5.5 - eye.back) * 0.4, Math.max(1.4, eye.back)) + 0.1,
+        j.pitch - Math.atan2(2.3 - lower * 0.72 + k.rise + lift, Math.max(1.4, eye.back)) + framing,
         -eye.yaw,
         0,
         'YXZ',
@@ -318,37 +349,44 @@ function Rig({ j, homes, room, controls, pin, report, paused }: Props) {
       report();
     }
   }, -1);
+  // The apartment has its own shadow map. Crop it to the interior to
+  // maintain the existing texels per metre at a lower memory cost.
+  const extent = sun ? 13 : 40;
+  const localLight = (
+    <directionalLight
+      ref={light}
+      target={target}
+      position={[15, 69, -48]}
+      intensity={4.4}
+      color="#ffdbac"
+      castShadow
+      shadow-mapSize={sun ? [1024, 1024] : [3072, 3072]}
+      shadow-camera-left={-extent}
+      shadow-camera-right={extent}
+      shadow-camera-top={extent}
+      shadow-camera-bottom={-extent}
+      shadow-camera-near={1}
+      shadow-camera-far={205}
+      shadow-normalBias={0.029}
+      shadow-bias={-0.00014}
+      shadow-radius={3.2}
+    />
+  );
   return (
     <>
       <Daylight j={j} holdFrame={holdFrame} />
       <fog
         attach="fog"
         args={
-          j.campus?.ground ? ['#b8cbd7', 48, 1220] : j.campus ? ['#c0d3de', 90, 1030] : ['#c5d1d7', 48, 225]
+          j.campus?.ground ? ['#b3c8d5', 85, 1160] : j.campus ? ['#c0d3de', 90, 1030] : ['#c5d1d7', 48, 225]
         }
       />
       <primitive object={target} />
       <hemisphereLight intensity={1.45} color="#d6e6ff" groundColor="#d6bca0" />
-      <directionalLight
-        ref={light}
-        target={target}
-        position={[15, 69, -48]}
-        intensity={4.4}
-        color="#ffdbac"
-        castShadow
-        shadow-mapSize={[3072, 3072]}
-        shadow-camera-left={-40}
-        shadow-camera-right={40}
-        shadow-camera-top={40}
-        shadow-camera-bottom={-40}
-        shadow-camera-near={1}
-        shadow-camera-far={205}
-        shadow-normalBias={0.029}
-        shadow-bias={-0.00014}
-        shadow-radius={3.2}
-      />
+      {!sun && localLight}
       <directionalLight intensity={0.23} position={[8, 6, 3]} color="#e0edff" />
       <group ref={outside}>
+        {sun && <primitive object={sun} />}
         {isCity(j.campus) ? (
           <BostonScene city={j.campus} j={j} entries={entries} />
         ) : j.campus ? (
@@ -366,13 +404,20 @@ function Rig({ j, homes, room, controls, pin, report, paused }: Props) {
           <Walker j={j} />
         </group>
         <group ref={player}>
-          <PlayerCar motion={motion} />
+          <PlayerCar motion={motion} boston={!!sun} ground={j.campus?.ground} />
         </group>
         <Impact j={j} />
       </group>
       {visit && <VisitView j={j} visit={visit} street={outside} room={interior} />}
       <group ref={interior} visible={false}>
-        <Suspense fallback={null}>{(visit || layer === 'room') && <Interior home={room} />}</Suspense>
+        <Suspense fallback={null}>
+          {(visit || layer === 'room') && (
+            <>
+              {sun && localLight}
+              <Interior home={room} />
+            </>
+          )}
+        </Suspense>
       </group>
       <group ref={panorama}>
         <Suspense fallback={null}>{layer === 'photo' && <Source home={j.home} />}</Suspense>

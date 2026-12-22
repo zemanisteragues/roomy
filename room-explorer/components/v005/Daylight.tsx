@@ -3,6 +3,7 @@ import { useEffect, useMemo, type RefObject } from 'react';
 import { useFrame, useLoader, useThree } from '@react-three/fiber';
 import * as T from 'three';
 import type { Journey } from '../../lib/v005/journey';
+import { afternoon } from '../../lib/v006/sun';
 import { HDRLoader } from 'three/addons/loaders/HDRLoader.js';
 import { FullScreenQuad } from 'three/addons/postprocessing/Pass.js';
 
@@ -11,6 +12,9 @@ import { FullScreenQuad } from 'three/addons/postprocessing/Pass.js';
 const resolve = `
 uniform sampler2D sceneMap;
 uniform float streetView;
+#ifdef BOSTON
+uniform vec3 toSun;
+#endif
 uniform vec2 texel;
 uniform sampler2D depthMap;
 
@@ -38,7 +42,22 @@ float occlusion(vec3 pos,vec3 n) {
 }
 void main() {
   vec3 p=eye(uv0);
-  vec3 n=normalize(cross(dFdx(p),dFdy(p)));
+  vec3 dx=dFdx(p), dy=dFdy(p);
+  #ifdef BOSTON
+    // A derivative across a window, silhouette or lamppost connects two
+    // unrelated surfaces. Choose the continuous side of the pixel for AO.
+    if(p.z > -54. && abs(dx.z) > -.01*p.z) {
+      vec3 left=p-eye(uv0-vec2(texel.x,0.));
+      vec3 right=eye(uv0+vec2(texel.x,0.))-p;
+      dx=abs(left.z)<abs(right.z) ? left : right;
+    }
+    if(p.z > -54. && abs(dy.z) > -.01*p.z) {
+      vec3 below=p-eye(uv0-vec2(0.,texel.y));
+      vec3 above=eye(uv0+vec2(0.,texel.y))-p;
+      dy=abs(below.z)<abs(above.z) ? below : above;
+    }
+  #endif
+  vec3 n=normalize(cross(dx,dy));
   float shadow=1.;
   if(p.z> -54.)shadow=mix(occlusion(p,n),1.,smoothstep(24.,54.,-p.z));
   vec3 linear=texture2D(sceneMap,uv0).rgb;
@@ -55,12 +74,26 @@ void main() {
       offset=mat2(-.73737,.67549,-.67549,-.73737)*offset;
     }
     rgb += bloom * .009;
+    #ifdef BOSTON
+    // Warm forward scattering through the air between the eye and the
+    // surface. The light direction follows the world even through turns.
+    float mu=clamp(dot(normalize(p),toSun),0.,1.);
+    float air=1.-exp(p.z*.0055);
+    vec3 haze=mix(vec3(.38,.56,.77),vec3(1.,.72,.45),mu*mu);
+    float l=dot(rgb,vec3(.2126,.7152,.0722));
+    vec3 fill=mix(vec3(.88,1.005,1.145),vec3(1.06,1.02,.975),smoothstep(.038,.55,l));
+    rgb=mix(vec3(l),rgb,.91)*fill;
+    rgb*=1.105-.50*dot(vignette,vignette);
+    rgb=mix(rgb,haze,air*.09);
+    rgb+=vec3(1.,.72,.41)*air*(.155*pow(mu,7.)+.75*pow(mu,68.));
+    #else
     float l=dot(rgb,vec3(.2126,.7152,.0722));
     // Split the cool fill from the low afternoon sunlight.
     rgb=mix(vec3(l),rgb,.86);
     rgb*=mix(vec3(.86,.99,1.095),vec3(1.065,1.013,.947),smoothstep(.045,.64,l));
     rgb*=1.055-.55*dot(vignette,vignette);
     rgb=mix(rgb,vec3(.88,.92,.98),.085*smoothstep(24.,165.,-p.z));
+    #endif
   }
   gl_FragColor=vec4(rgb,1.);
   #include <tonemapping_fragment>
@@ -76,6 +109,7 @@ export default function Daylight({ j, holdFrame }: { j: Journey; holdFrame: RefO
     scene = useThree((s) => s.scene);
   const sky = useLoader(HDRLoader, '/v003/sky.hdr');
   const street = useLoader(HDRLoader, '/v003/reflections.hdr');
+  const boston = !!j.campus?.ground;
   const { buffer, quad, shader } = useMemo(() => {
     const buffer = new T.WebGLRenderTarget(1, 1, {
       type: gl.extensions.has('EXT_color_buffer_float') ? T.HalfFloatType : T.UnsignedByteType,
@@ -85,7 +119,9 @@ export default function Daylight({ j, holdFrame }: { j: Journey; holdFrame: RefO
     const shader = new T.ShaderMaterial({
       depthTest: false,
       depthWrite: false,
+      defines: boston ? { BOSTON: 1 } : {},
       uniforms: {
+        toSun: { value: new T.Vector3() },
         sceneMap: { value: buffer.texture },
         streetView: { value: 1 },
         texel: { value: new T.Vector2() },
@@ -97,7 +133,7 @@ export default function Daylight({ j, holdFrame }: { j: Journey; holdFrame: RefO
       fragmentShader: resolve,
     });
     return { buffer, quad: new FullScreenQuad(shader), shader };
-  }, [gl]);
+  }, [gl, boston]);
   useEffect(() => {
     sky.mapping = street.mapping = T.EquirectangularReflectionMapping;
     scene.background = sky;
@@ -126,6 +162,7 @@ export default function Daylight({ j, holdFrame }: { j: Journey; holdFrame: RefO
       return;
     }
     buffer.setSize(w, h);
+    if (boston) shader.uniforms.toSun.value.set(...afternoon).transformDirection(camera.matrixWorldInverse);
     shader.uniforms.streetView.value = j.driving || j.mode === 'walk' ? 1 : 0;
     shader.uniforms.texel.value.set(1 / w, 1 / h);
     const c = camera as T.PerspectiveCamera;

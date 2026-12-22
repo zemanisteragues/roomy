@@ -18,8 +18,11 @@ import {
   steps,
   type V,
 } from '../v003/vehicles/panels';
+import { grandTourer, alloy } from '../v006/vehicle/body';
+import { lacquer, updateFinish } from '../v006/vehicle/finish';
+import type { Height } from '../../lib/v006/terrain';
 
-type Motion = { speed: number; steering: number };
+type Motion = { speed: number; steering: number; braking?: boolean };
 
 // The shared shell marks paint, glass and accessories in its finish
 // attribute. A separate clear coat lets the ruby base keep its colour
@@ -99,7 +102,7 @@ function enamel(probe: T.Texture) {
   return mat;
 }
 
-function plate() {
+function plate(boston = false) {
   const canvas = document.createElement('canvas');
   canvas.width = 512;
   canvas.height = 254;
@@ -117,7 +120,16 @@ function plate() {
   c.fillText('The Spirit of America', 256, 228);
   c.fillStyle = '#922021';
   c.font = 'bold 112px monospace';
-  c.fillText('RM · 005', 256, 176, 468);
+  if (boston) {
+    c.font = '900 134px Arial';
+    c.fillText('RM 006', 256, 184, 460);
+    for (const x of [47, 465]) {
+      c.fillStyle = '#677480';
+      c.beginPath();
+      c.arc(x, 37, 8, 0, 2 * pi);
+      c.fill();
+    }
+  } else c.fillText('RM · 005', 256, 176, 468);
   const map = new T.CanvasTexture(canvas);
   map.colorSpace = T.SRGBColorSpace;
   map.anisotropy = 4;
@@ -187,7 +199,7 @@ function coachwork(l: number) {
   return p.merge();
 }
 
-function contactShadow(w: number, l: number) {
+function contactShadow(w: number, l: number, track: number, axle: number) {
   const g = new T.PlaneGeometry(w * 2.84, l * 2.32, 20, 28).rotateX(-pi / 2);
   const p = g.attributes.position,
     rgba = new Float32Array(p.count * 4);
@@ -195,37 +207,59 @@ function contactShadow(w: number, l: number) {
     const x = Math.abs(p.getX(i)),
       z = Math.abs(p.getZ(i));
     const edge = ((x / w) ** 6 + (z / l) ** 6) ** (1 / 6);
-    const tire = Math.exp(-((x - 0.81) ** 2 * 32 + (z - 1.28) ** 2 * 12));
+    const tire = Math.exp(-((x - track) ** 2 * 32 + (z - axle) ** 2 * 12));
     rgba[4 * i + 3] = Math.min(0.95, 0.81 * (1 - T.MathUtils.smoothstep(edge, 0.54, 1.22)) + 0.48 * tire);
   }
   g.setAttribute('color', new T.BufferAttribute(rgba, 4));
   return new T.Mesh(g, new T.MeshBasicMaterial({ vertexColors: true, transparent: true, depthWrite: false }));
 }
 
-function coupe(probe: T.Texture) {
+function coupe(probe: T.Texture, boston: boolean, ground?: Height) {
   const root = new T.Group();
-  const model = build('sport');
+  const model = boston ? grandTourer() : build('sport');
   const { radius, axle, track, l, w } = model;
-  const trimParts = coachwork(l);
-  const body = new T.Mesh(mergeGeometries([model.shell, trimParts]), enamel(probe));
-  model.shell.dispose();
-  trimParts.dispose();
+  const effects = new T.Vector3();
+  let shell = model.shell;
+  if (!boston) {
+    const trimParts = coachwork(l);
+    shell = mergeGeometries([model.shell, trimParts]);
+    model.shell.dispose();
+    trimParts.dispose();
+  }
+  const body = new T.Mesh(shell, boston ? lacquer(probe, effects) : enamel(probe));
   body.castShadow = body.receiveShadow = true;
-  const brake = new T.Mesh(
-    model.brake,
-    new T.MeshBasicMaterial({ color: new T.Color(2.12, 0.016, 0.004), side: T.DoubleSide }),
-  );
+  const brake =
+    model.brake &&
+    new T.Mesh(
+      model.brake,
+      new T.MeshBasicMaterial({ color: new T.Color(2.12, 0.016, 0.004), side: T.DoubleSide }),
+    );
   const tag = new T.Mesh(
-    new T.PlaneGeometry(0.37, 0.184),
-    new T.MeshStandardMaterial({ map: plate(), roughness: 0.39 }),
+    new T.PlaneGeometry(boston ? 0.39 : 0.37, boston ? 0.199 : 0.184),
+    new T.MeshStandardMaterial({ map: plate(boston), roughness: 0.39, emissive: boston ? 0x121418 : 0 }),
   );
-  tag.position.set(0, 0.444, l + 0.103);
-  const contact = contactShadow(w, l);
+  if (boston) tag.position.set(0, 0.489, 2.214);
+  else tag.position.set(0, 0.444, l + 0.103);
+  const contact = contactShadow(w, l * (boston ? 1.19 : 1), boston ? track : 0.81, boston ? axle : 1.28);
   contact.position.y = 0.018;
-  const wheels = new T.InstancedMesh(wheelGeometry(), paintMaterial(), 4);
+  const wheels = new T.InstancedMesh(boston ? alloy() : wheelGeometry(), paintMaterial(), 4);
   wheels.instanceMatrix.setUsage(T.DynamicDrawUsage);
   wheels.receiveShadow = true;
-  root.add(contact, body, brake, tag, wheels);
+  wheels.castShadow = boston;
+  root.name = boston ? 'Boston GT' : 'Coupe';
+  root.add(contact, body, tag, wheels);
+  if (brake) root.add(brake);
+  const shadow = contact.geometry.attributes.position as T.BufferAttribute;
+  const world = new T.Vector3();
+  const previous = new T.Matrix4();
+  const up = new T.Vector3();
+  if (ground) {
+    shadow.setUsage(T.DynamicDrawUsage);
+    contact.position.y = 0;
+    contact.material.polygonOffset = true;
+    contact.material.polygonOffsetFactor = -1;
+    contact.material.polygonOffsetUnits = -1;
+  }
 
   const matrix = new T.Matrix4(),
     rot = new T.Euler(0, 0, 0, 'YXZ');
@@ -234,10 +268,32 @@ function coupe(probe: T.Texture) {
     scale = new T.Vector3().setScalar(radius);
   let roll = 0,
     lastSpeed = 0;
-  function update({ speed, steering }: Motion, dt: number) {
-    brake.visible = Math.abs(speed) < 0.03 || Math.abs(speed) < Math.abs(lastSpeed) - 0.003;
+  function update({ speed, steering, braking }: Motion, dt: number) {
+    if (brake) brake.visible = Math.abs(speed) < 0.03 || Math.abs(speed) < Math.abs(lastSpeed) - 0.003;
+    let metres = speed * dt;
+    if (boston && !root.parent?.visible) return;
+    if (boston || ground) root.updateWorldMatrix(true, false);
+    const changed = !previous.equals(root.matrixWorld);
+    if (boston) {
+      // Use signed travel for wheel rotation and parallax, so both stop
+      // when the map pauses the simulation. Exclude fast travel.
+      const p = root.matrixWorld.elements,
+        q = previous.elements;
+      const travel = (q[12] - p[12]) * p[8] + (q[13] - p[13]) * p[9] + (q[14] - p[14]) * p[10];
+      metres = speed && Math.abs(travel) < 3 ? travel : 0;
+      updateFinish(effects, !!braking, speed, metres, dt);
+    }
+    if (ground && root.parent?.visible && changed) {
+      up.set(0, 1, 0).transformDirection(root.matrixWorld);
+      for (let i = 0; i < shadow.count; i++) {
+        world.set(shadow.getX(i), 0, shadow.getZ(i)).applyMatrix4(root.matrixWorld);
+        shadow.setY(i, (ground(world.x, world.z) - world.y + 0.009) / Math.max(0.2, up.y));
+      }
+      shadow.needsUpdate = true;
+    }
+    if (changed) previous.copy(root.matrixWorld);
     lastSpeed = speed;
-    roll = (roll - (speed * dt) / radius) % (2 * pi);
+    roll = (roll - metres / radius) % (2 * pi);
     let i = 0;
     for (const s of sides)
       for (const axis of sides) {
@@ -251,6 +307,7 @@ function coupe(probe: T.Texture) {
     wheels.dispose();
     tag.material.map?.dispose();
     for (const m of [wheels, body, contact, brake, tag]) {
+      if (!m) continue;
       m.geometry.dispose();
       m.material.dispose();
     }
@@ -258,9 +315,17 @@ function coupe(probe: T.Texture) {
   return { root, update, dispose };
 }
 
-export function PlayerCar({ motion }: { motion: Motion }) {
+export function PlayerCar({
+  motion,
+  boston = false,
+  ground,
+}: {
+  motion: Motion;
+  boston?: boolean;
+  ground?: Height;
+}) {
   const probe = useLoader(HDRLoader, '/v003/reflections.hdr');
-  const car = useMemo(() => coupe(probe), [probe]);
+  const car = useMemo(() => coupe(probe, boston, ground), [probe, boston, ground]);
   useEffect(() => car.dispose, [car]);
   useFrame((_, dt) => car.update(motion, dt));
   return <primitive object={car.root} dispose={null} />;

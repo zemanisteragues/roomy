@@ -19,6 +19,40 @@ async function shot(page, name, delay = 850) {
   return Number(elevation);
 }
 
+// Observe Three's real shadow matrices in Chrome. A stationary edge should
+// move by whole texels in both parts of the atlas as the camera travels.
+function observeShadows() {
+  const hooks = (window.__THREE_DEVTOOLS__ = new EventTarget());
+  const stats = (window.driveShadows = { frames: 0, stale: 0, drift: 0 });
+  hooks.addEventListener('observe', ({ detail: scene }) => {
+    if (!scene.isScene) return;
+    let last;
+    scene.onAfterRender = (renderer, _, eye) => {
+      if (!eye.isPerspectiveCamera || !scene.fog) return;
+      const { mode, speed } = document.querySelector('main').dataset;
+      if (mode !== 'drive' || Number(speed) < 14) {
+        last = undefined;
+        return;
+      }
+      const sun = scene.getObjectByProperty('isSunLight', true);
+      if (!sun?.shadow.map) return;
+      const { x, z } = eye.position;
+      if (last && Math.hypot(last.x - x, last.z - z) < 0.1) return;
+      const { width, height } = sun.shadow.map;
+      const origin = [0, 1].flatMap((index) => {
+        const m = sun.shadow.getMatrix(index).elements;
+        return [m[12] * width, m[13] * height];
+      });
+      if (last) {
+        stats.frames++;
+        if (origin.every((n, i) => n === last.origin[i])) stats.stale++;
+        for (const n of origin) stats.drift = Math.max(stats.drift, Math.abs(n - Math.round(n)));
+      }
+      last = { x, z, origin };
+    };
+  });
+}
+
 export async function checkTerrain(browser, monitor) {
   mkdirSync(output, { recursive: true });
   const folder = process.env.ROAM_RECORD ? mkdtempSync(join(tmpdir(), 'roam-boston-')) : null;
@@ -42,6 +76,7 @@ export async function checkTerrain(browser, monitor) {
     await state(p, '[data-mode=walk]');
   };
   try {
+    await p.addInitScript(observeShadows);
     await p.goto(url + '/v006');
     await ready(p);
     await p.waitForTimeout(1100);
@@ -54,9 +89,17 @@ export async function checkTerrain(browser, monitor) {
     await p.waitForFunction((y) => Number(document.querySelector('main').dataset.elevation) < y - 1.1, start);
     const lower = await shot(p, 'drive', 450);
     assert.ok(lower < start - 1);
+    await p.waitForFunction(() => Number(document.querySelector('main').dataset.x) < -2310);
+    await shot(p, 'cruise', 0);
+    const shadows = await p.evaluate(() => window.driveShadows);
+    console.log('Full-speed shadows', shadows);
+    assert.ok(shadows.frames >= 8, 'Need a sustained drive at or above 14 m/s');
+    assert.equal(shadows.stale, 0, 'The car moved without a corresponding shadow update');
+    assert.ok(shadows.drift < 1e-5, 'A shadow projection slipped off the texel grid');
     await p.keyboard.up('w');
     await p.keyboard.down('Space');
     await state(p, '[data-speed="0.0"]');
+    await shot(p, 'brake', 180);
     await p.keyboard.up('Space');
     await key('v');
     await map();
@@ -72,6 +115,7 @@ export async function checkTerrain(browser, monitor) {
     await p.keyboard.down('Shift');
     await p.keyboard.down('w');
     await p.waitForFunction((y) => Number(document.querySelector('main').dataset.elevation) < y - 1, hill);
+    await shot(p, 'sprint', 90);
     await p.keyboard.up('w');
     await p.keyboard.up('Shift');
     await jump('Fort Point');
