@@ -8,6 +8,7 @@ from __future__ import annotations
 
 import argparse
 import json
+import math
 from collections import defaultdict
 from concurrent.futures import ThreadPoolExecutor
 
@@ -156,6 +157,57 @@ def streets(refresh):
     yield from ACCESS
 
 
+def separate_frontage(roads):
+    """Make a parallel pair of roads playable on a single elevation layer."""
+    # The I-93 North and Frontage Rd centrelines cross twice by Broadway.
+    # Preserve the frontage junctions. Ease the highway inland far enough for
+    # both 8.8 m carriageways and a paved median, then return to the survey.
+    by_id = {s["id"]: s for s in roads}
+    parts = [by_id.get(key) for key in ("s1555", "s19266", "s19360")]
+    highway = by_id.get("s18529")
+    if not highway or highway["name"] != "Interstate 93 North" or not all(
+        s and s["name"] == "Frontage Rd" for s in parts
+    ):
+        return
+    service = geo.line_merge(geo.MultiLineString([s["path"] for s in parts]))
+    line = geo.LineString(highway["path"])
+    if service.geom_type != "LineString" or not line.crosses(service):
+        return
+
+    count = math.ceil(line.length / 3)
+    step = line.length / count
+    samples = []
+    for i in range(count + 1):
+        d = i * step
+        p = line.interpolate(d)
+        a, b = line.interpolate(max(0, d - 18)), line.interpolate(d + 18)
+        length = a.distance(b)
+        nx, nz = (a.y - b.y) / length, (b.x - a.x) / length
+        # Signed separation along the highway's right normal. A negative
+        # distance means the two paths have swapped sides.
+        across = geo.LineString([(p.x + nx * t, p.y + nz * t) for t in (-30, 30)])
+        hit = across.intersection(service)
+        shift = 0
+        if hit.geom_type == "Point" and not hit.is_empty:
+            shift = max(0, 13.6 - (hit.x - p.x) * nx - (hit.y - p.y) * nz)
+        samples.append((p.x, p.y, nx, nz, shift))
+
+    # Smooth the displacement over 17 m to avoid steering kinks where the
+    # service road changes heading. Preserve the exact network endpoints.
+    path = []
+    for i, (x, z, nx, nz, _) in enumerate(samples):
+        weights = [
+            math.exp(-0.5 * ((k - i) * step / 17) ** 2) for k in range(count + 1)
+        ]
+        shift = sum(w * sample[-1] for w, sample in zip(weights, samples)) / sum(weights)
+        path.append((x - nx * shift, z - nz * shift))
+    path[0], path[-1] = highway["path"][0], highway["path"][-1]
+    route = geo.LineString(path).simplify(0.035)
+    if route.distance(service) < 10.4 or not route.is_simple:
+        raise ValueError("Check the I-93 and Frontage Rd alignment near Broadway")
+    highway["path"] = coordinates(route)
+
+
 def bridge_decks(land, roads):
     # Match lib/v005/campus.ts roadWidth and allow a 2 m sidewalk per side.
     # Union adjacent spans before checking connectivity. The middle section
@@ -261,7 +313,9 @@ def validate(land, roads, lots):
 
 
 def generate(refresh=False):
-    land, roads, bridges = bridge_decks(coast(refresh), list(streets(refresh)))
+    roads = list(streets(refresh))
+    separate_frontage(roads)
+    land, roads, bridges = bridge_decks(coast(refresh), roads)
     lots = list(buildings(land, refresh))
     validate(land, roads, lots)
     result = {

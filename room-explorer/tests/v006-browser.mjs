@@ -103,7 +103,7 @@ export async function checkTerrain(browser, monitor) {
     await p.keyboard.up('Space');
     await key('v');
     await map();
-    assert.equal(await dialog.locator('.stopRow5').count(), 12);
+    assert.equal(await dialog.locator('.stopRow5').count(), 13);
     await shot(p, 'map');
     await jump('Boston Common');
     await shot(p, 'common', 1300);

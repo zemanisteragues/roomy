@@ -62,7 +62,7 @@ test('tile edges share normals and elevation, including the diagonal used by pic
 });
 
 test('every landmark is accessible on foot and supports taking and parking the car', () => {
-  assert.equal(city.stops.length, 12);
+  assert.equal(city.stops.length, 13);
   const j = new Journey(homes[0], city);
   for (const stop of city.stops) {
     assert.ok(city.walkable(stop.pos), stop.name);

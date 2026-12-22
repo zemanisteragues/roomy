@@ -1,3 +1,4 @@
+import revision from '../../public/v006/revision.json';
 import { memo } from 'react';
 import type { City } from '../../lib/v006/city';
 import type { Front } from '../../lib/v005/site';
@@ -22,7 +23,7 @@ export const DistrictMap = memo(function DistrictMap({
   return (
     <>
       <image
-        href="/v006/atlas.webp"
+        href={'/v006/atlas.webp?v=' + revision}
         x={b.left}
         y={b.top}
         width={b.right - b.left}

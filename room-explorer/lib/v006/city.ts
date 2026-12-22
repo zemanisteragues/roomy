@@ -16,6 +16,7 @@ export type City = Campus & {
   nearBuildings: (x: number, z: number, radius: number) => Building[];
   nearStreets: (x: number, z: number, radius: number) => Street[];
   trees: Fixture[];
+  clearOfRoad: ReturnType<typeof createSpace>['clearOfRoad'];
   nearestStreet: ReturnType<typeof createSpace>['nearestStreet'];
   terrain: ReturnType<typeof createSpace>['terrain'];
   blocked: ReturnType<typeof createSpace>['blocked'];
@@ -92,6 +93,12 @@ export function makeCity(data: BostonData, buffer: ArrayBuffer): City {
     ...columbia.stops.slice(1, 4),
     ...columbia.stops.slice(5),
     { name: 'Mission Hill', description: 'Parker Hill Avenue', pos: [-5239, -1644.15], yaw: 1.95 },
+    {
+      name: 'Broadway',
+      description: 'Channel crossing · Bridge approach',
+      pos: [-1849.5, -3307.37],
+      yaw: 1.848,
+    },
     { name: 'Fort Point', description: 'Congress Street bridge', pos: [-1086, -4234.8], yaw: 2.068 },
   ];
   let find: ReturnType<typeof directions> | undefined;
@@ -108,6 +115,7 @@ export function makeCity(data: BostonData, buffer: ArrayBuffer): City {
     onLand,
     fronts,
     nearestStreet,
+    clearOfRoad: space.clearOfRoad,
     region,
     nearBuildings: index(data.buildings),
     nearStreets: index(data.streets),

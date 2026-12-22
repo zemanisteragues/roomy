@@ -11,7 +11,12 @@ export type Fixture = {
   level?: number;
   next?: [number, number, number];
   street?: string;
+  crossing?: boolean;
 };
+
+export function hasCrossing(name: string, length: number) {
+  return length > 48 && !/interstate|expressway|tunnel|morrissey|highway/i.test(name);
+}
 
 // Illustrative park walkways between Beacon Street, Park Street and the
 // edge of Frog Pond. Use these for both ground markings and tree clearance.
@@ -103,7 +108,15 @@ export function generateFixtures(city: City) {
   for (const s of city.streets) index(s.path, city.roadWidth(s.name));
   const walks = [...city.walks, ...common];
   for (const w of walks) index(w.path, w.width);
-  function add(x: number, z: number, yaw: number, kind: Fixture['kind'], grove = false, street?: string) {
+  function add(
+    x: number,
+    z: number,
+    yaw: number,
+    kind: Fixture['kind'],
+    grove = false,
+    street?: string,
+    crossing?: boolean,
+  ) {
     for (const p of spacing.near(x, z)) {
       const gap = p.kind === 'tree' && kind === 'tree' ? 7.5 : 3.8;
       if ((p.x - x) ** 2 + (p.z - z) ** 2 < gap * gap) return;
@@ -120,9 +133,24 @@ export function generateFixtures(city: City) {
     }
     if (city.blocked(x, z, kind === 'tree' ? 1.55 : kind === 'lamp' ? 0.62 : 1.4) || !city.onLand(x, z))
       return;
-    const item = { x, z, r: kind === 'lamp' ? 0.14 : kind === 'bench' ? 0.78 : 0.21, yaw, kind, street };
+    const item = {
+      x,
+      z,
+      r: kind === 'lamp' ? 0.14 : kind === 'bench' ? 0.78 : 0.21,
+      yaw,
+      kind,
+      street,
+      crossing,
+    };
     spacing.add(item, [[x, z]], 7.5);
     fixtures.push(item);
+  }
+  // A continuous bridge can be split across several survey records.
+  // Join only touching ends on the same side, leaving junctions open.
+  const starts = new Map<string, Fixture>(),
+    ends = new Map<string, Fixture>();
+  function joinRail(a: Fixture, b: Fixture) {
+    if (Math.hypot(a.x - b.x, a.z - b.z) < 1.65) a.next = [b.x, b.z, b.level!];
   }
   for (const street of city.streets) {
     const width = city.roadWidth(street.name);
@@ -132,6 +160,7 @@ export function generateFixtures(city: City) {
       // junctions, and keep both the deck and handrail on the same grade.
       for (const side of [-1, 1]) {
         let prev: Fixture | undefined;
+        const key = (point: Point) => `${street.name}:${side}:${point}`;
         along(street.path, 0.64, 0.3, (cx, cz, nx, nz, i) => {
           const offset = side * (width * 0.5 + 0.85),
             x = cx + offset * nx,
@@ -151,18 +180,26 @@ export function generateFixtures(city: City) {
             prev = undefined;
             return;
           }
-          // Use the deck center height at steep raster cells straddling
-          // the water. A chain of short railing panels stays level.
-          const level = Math.max(city.ground(cx, cz), city.ground(x, z));
-          if (prev && Math.hypot(x - prev.x, z - prev.z) < 1.2) prev.next = [x, z, level];
-          prev = { x, z, r: 0.18, level, kind: 'rail', yaw: Math.atan2(nx, nz) };
+          const level = city.ground(x, z);
+          const post: Fixture = { x, z, r: 0.18, level, kind: 'rail', yaw: Math.atan2(nx, nz) };
+          if (prev) joinRail(prev, post);
+          if (!i) starts.set(key(street.path[0]), post);
+          prev = post;
           fixtures.push(prev);
           if (i % 39 === 12) fixtures.push({ x, z, r: 0.14, level, kind: 'lamp', yaw: prev.yaw });
         });
+        if (prev) ends.set(key(street.path.at(-1)!), prev);
       }
       continue;
     }
     if (width < 4 || /ramp|alley|tunnel|interstate|expressway/i.test(street.name)) continue;
+    let length = 0;
+    for (let i = 1; i < street.path.length && length <= 48; i++) {
+      const [x, z] = street.path[i - 1],
+        [u, v] = street.path[i];
+      length += Math.hypot(x - u, z - v);
+    }
+    const crossing = hasCrossing(street.name, length);
     for (const side of [-1, 1]) {
       along(street.path, 11.5, side > 0 ? 8 : 13, (x, z, nx, nz, i) => {
         const kind = i % 3 === 0 ? 'lamp' : 'tree';
@@ -174,9 +211,14 @@ export function generateFixtures(city: City) {
           kind,
           false,
           i === 0 || i % 6 === (side === 1 ? 0 : 3) || kind === 'tree' ? street.name : undefined,
+          i === 0 && side > 0 && crossing,
         );
       });
     }
+  }
+  for (const [key, end] of ends) {
+    const start = starts.get(key);
+    if (start) joinRail(end, start);
   }
   for (const { path, width } of walks) {
     along(path, 11, 5, (x, z, nx, nz, i) => {

@@ -4,10 +4,11 @@ import { useEffect, useState } from 'react';
 import { Layers3, RotateCw } from 'lucide-react';
 import type { Plan } from '../../lib/v001/types';
 import { makeCity, type City } from '../../lib/v006/city';
+import revision from '../../public/v006/revision.json';
 import Explorer from '../v005/Explorer';
 
 async function load(url: string) {
-  const response = await fetch('/v006/' + url);
+  const response = await fetch('/v006/' + url + '?v=' + revision);
   if (!response.ok || !response.body) throw Error('Map data unavailable');
   return response;
 }

@@ -60,6 +60,16 @@ export function createSpace(
       if (size > 0.01) roads.add({ a, b, size, width, name: road.name }, [a, b], ground ? 35 : 100);
     }
   }
+  function clearOfRoad(x: number, z: number, margin: number, except?: string) {
+    for (const { a, b, size, width, name } of roads.near(x, z)) {
+      if (width < 4 || name === except) continue;
+      const dx = b[0] - a[0],
+        dz = b[1] - a[1];
+      const t = Math.max(0, Math.min(1, ((x - a[0]) * dx + (z - a[1]) * dz) / (size * size)));
+      if ((a[0] + t * dx - x) ** 2 + (a[1] + t * dz - z) ** 2 < (width / 2 + margin) ** 2) return false;
+    }
+    return true;
+  }
   function nearestStreet([x, z]: Point) {
     let gap = Infinity,
       road: Segment | undefined,
@@ -154,5 +164,16 @@ export function createSpace(
     if (f) campusFronts.set(b.id, f);
   }
 
-  return { nearestStreet, onLand, obstructed, terrain, walkable, visible, campusFronts, register, blocked };
+  return {
+    nearestStreet,
+    clearOfRoad,
+    onLand,
+    obstructed,
+    terrain,
+    walkable,
+    visible,
+    campusFronts,
+    register,
+    blocked,
+  };
 }
