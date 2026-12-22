@@ -5,6 +5,7 @@ import { Layers3, RotateCw } from 'lucide-react';
 import type { Plan } from '../../lib/v001/types';
 import { makeCity, type City } from '../../lib/v006/city';
 import revision from '../../public/v006/revision.json';
+import { initSky } from '../../lib/v006/atmosphere';
 import Explorer from '../v005/Explorer';
 
 async function load(url: string) {
@@ -28,6 +29,7 @@ export default function Boston({ plans }: { plans: Plan[] }) {
   const [attempt, retry] = useState(0);
   useEffect(() => {
     let live = true;
+    initSky();
     pending ??= prepare();
     pending
       .then((c) => {

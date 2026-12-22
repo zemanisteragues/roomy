@@ -3,7 +3,8 @@ import { useEffect, useMemo, type RefObject } from 'react';
 import { useFrame, useLoader, useThree } from '@react-three/fiber';
 import * as T from 'three';
 import type { Journey } from '../../lib/v005/journey';
-import { afternoon } from '../../lib/v006/sun';
+import { frameBudget } from '../../lib/v006/quality';
+import { atmosphere } from '../../lib/v006/atmosphere';
 import { HDRLoader } from 'three/addons/loaders/HDRLoader.js';
 import { FullScreenQuad } from 'three/addons/postprocessing/Pass.js';
 
@@ -14,6 +15,7 @@ uniform sampler2D sceneMap;
 uniform float streetView;
 #ifdef BOSTON
 uniform vec3 toSun;
+uniform float night, cloud;
 #endif
 uniform vec2 texel;
 uniform sampler2D depthMap;
@@ -31,14 +33,14 @@ float occlusion(vec3 pos,vec3 n) {
   float area=min(.069,radius/(2.*lens.y*abs(pos.z)));
   float result=0.;
   vec2 dir=vec2(.8,.6);
-  for(int i=0;i<12;i++){
-    float k=(float(i)+.8)/12.;
+  for(int i=0;i<AO_SAMPLES;i++){
+    float k=(float(i)+.8)/float(AO_SAMPLES);
     vec3 delta=eye(uv0+dir*vec2(lens.y/lens.x,1.)*area*(k*k+.07))-pos;
     float d=max(length(delta),.0001);
     result+=max(0.,dot(n,delta)/d-.115)*(1.-smoothstep(radius*.34,radius,d));
     dir=mat2(-.73737,.67549,-.67549,-.73737)*dir;
   }
-  return clamp(1.-result*.168,.52,1.);
+  return clamp(1.-result*(2.016/float(AO_SAMPLES)),.52,1.);
 }
 void main() {
   vec3 p=eye(uv0);
@@ -68,12 +70,12 @@ void main() {
   if (streetView > 0.5) {
     vec3 bloom=vec3(0.);
     vec2 offset=vec2(.93,.36);
-    for(int i=0;i<8;i++){
-      vec3 tap = texture2D(sceneMap,uv0+offset*texel*(2.+float(i)*1.55)).rgb;
+    for(int i=0;i<GLOW_SAMPLES;i++){
+      vec3 tap = texture2D(sceneMap,uv0+offset*texel*(2.+float(i)*(12.4/float(GLOW_SAMPLES)))).rgb;
       bloom+=min(vec3(2.5),max(tap-1.12,vec3(0.)));
       offset=mat2(-.73737,.67549,-.67549,-.73737)*offset;
     }
-    rgb += bloom * .009;
+    rgb += bloom * (.072/float(GLOW_SAMPLES));
     #ifdef BOSTON
     // Warm forward scattering through the air between the eye and the
     // surface. The light direction follows the world even through turns.
@@ -84,8 +86,10 @@ void main() {
     vec3 fill=mix(vec3(.88,1.005,1.145),vec3(1.06,1.02,.975),smoothstep(.038,.55,l));
     rgb=mix(vec3(l),rgb,.91)*fill;
     rgb*=1.105-.50*dot(vignette,vignette);
-    rgb=mix(rgb,haze,air*.09);
-    rgb+=vec3(1.,.72,.41)*air*(.155*pow(mu,7.)+.75*pow(mu,68.));
+    float clear=(1.-night)*(1.-cloud);
+    rgb=mix(rgb,haze,air*.09*clear);
+    rgb+=vec3(1.,.72,.41)*air*clear*(.155*pow(mu,7.)+.75*pow(mu,68.));
+    rgb+=bloom*.046*night;
     #else
     float l=dot(rgb,vec3(.2126,.7152,.0722));
     // Split the cool fill from the low afternoon sunlight.
@@ -104,7 +108,15 @@ void main() {
   gl_FragColor.rgb=color*.96+.024+grain*.009;
 }`;
 
-export default function Daylight({ j, holdFrame }: { j: Journey; holdFrame: RefObject<boolean> }) {
+export default function Daylight({
+  j,
+  holdFrame,
+  sun,
+}: {
+  sun: T.Light | null;
+  j: Journey;
+  holdFrame: RefObject<boolean>;
+}) {
   const gl = useThree((s) => s.gl),
     scene = useThree((s) => s.scene);
   const sky = useLoader(HDRLoader, '/v003/sky.hdr');
@@ -119,8 +131,9 @@ export default function Daylight({ j, holdFrame }: { j: Journey; holdFrame: RefO
     const shader = new T.ShaderMaterial({
       depthTest: false,
       depthWrite: false,
-      defines: boston ? { BOSTON: 1 } : {},
+      defines: boston ? { BOSTON: 1, AO_SAMPLES: 8, GLOW_SAMPLES: 6 } : { AO_SAMPLES: 12, GLOW_SAMPLES: 8 },
       uniforms: {
+        ...atmosphere,
         toSun: { value: new T.Vector3() },
         sceneMap: { value: buffer.texture },
         streetView: { value: 1 },
@@ -150,8 +163,15 @@ export default function Daylight({ j, holdFrame }: { j: Journey; holdFrame: RefO
       quad.dispose();
     };
   }, [gl, scene, sky, street, buffer, quad, shader]);
-  useFrame(({ camera, size }) => {
-    const dpr = gl.getPixelRatio(),
+  const budget = useMemo(() => frameBudget(window.matchMedia('(pointer: coarse)').matches), []);
+  useFrame(({ camera, size }, dt) => {
+    const outdoor = j.driving || j.mode === 'walk';
+    const ratio = gl.getPixelRatio();
+    const scale =
+      boston && outdoor
+        ? budget(dt, size.width * size.height * ratio * ratio, !holdFrame.current && !document.hidden)
+        : 1;
+    const dpr = ratio * scale,
       w = Math.floor(size.width * dpr),
       h = Math.floor(size.height * dpr);
     if (!w || !h) return;
@@ -162,8 +182,13 @@ export default function Daylight({ j, holdFrame }: { j: Journey; holdFrame: RefO
       return;
     }
     buffer.setSize(w, h);
-    if (boston) shader.uniforms.toSun.value.set(...afternoon).transformDirection(camera.matrixWorldInverse);
-    shader.uniforms.streetView.value = j.driving || j.mode === 'walk' ? 1 : 0;
+    if (sun) {
+      // The outdoor sky mesh draws only uncovered pixels. Keep the original
+      // panorama for interiors and the two views on either side of a door.
+      scene.background = outdoor ? null : sky;
+      shader.uniforms.toSun.value.copy(sun.position).transformDirection(camera.matrixWorldInverse);
+    }
+    shader.uniforms.streetView.value = outdoor ? 1 : 0;
     shader.uniforms.texel.value.set(1 / w, 1 / h);
     const c = camera as T.PerspectiveCamera;
     shader.uniforms.lens.value.set(1 / c.projectionMatrix.elements[0], 1 / c.projectionMatrix.elements[5]);

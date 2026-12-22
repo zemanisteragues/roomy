@@ -23,6 +23,7 @@ import Pedestrians from '../v003/Pedestrians';
 
 import { isCity } from '../../lib/v006/isCity';
 import { groundPick } from '../../lib/v006/terrain';
+import Weather from '../v006/Weather';
 import { bostonSun } from '../../lib/v006/sun';
 const BostonScene = lazy(() => import('../v006/Scene'));
 const CampusScene = lazy(() => import('./campus/Scene'));
@@ -380,9 +381,16 @@ function Rig({ j, homes, room, controls, pin, report, paused }: Props) {
       shadow-radius={3.2}
     />
   );
+  const fill = (
+    <>
+      <hemisphereLight intensity={1.45} color="#d6e6ff" groundColor="#d6bca0" />
+      <directionalLight intensity={0.23} position={[8, 6, 3]} color="#e0edff" />
+    </>
+  );
   return (
     <>
-      <Daylight j={j} holdFrame={holdFrame} />
+      {!sun && fill}
+      <Daylight sun={sun} j={j} holdFrame={holdFrame} />
       <fog
         attach="fog"
         args={
@@ -390,11 +398,9 @@ function Rig({ j, homes, room, controls, pin, report, paused }: Props) {
         }
       />
       <primitive object={target} />
-      <hemisphereLight intensity={1.45} color="#d6e6ff" groundColor="#d6bca0" />
       {!sun && localLight}
-      <directionalLight intensity={0.23} position={[8, 6, 3]} color="#e0edff" />
       <group ref={outside}>
-        {sun && <primitive object={sun} />}
+        {sun && <Weather sun={sun} j={j} paused={paused} />}
         {isCity(j.campus) ? (
           <BostonScene city={j.campus} j={j} entries={entries} />
         ) : j.campus ? (
@@ -421,6 +427,7 @@ function Rig({ j, homes, room, controls, pin, report, paused }: Props) {
         <Suspense fallback={null}>
           {(visit || layer === 'room') && (
             <>
+              {sun && fill}
               {sun && localLight}
               <Interior home={room} />
             </>

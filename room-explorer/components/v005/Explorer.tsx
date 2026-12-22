@@ -28,6 +28,8 @@ import {
   CircleHelp,
   X,
 } from 'lucide-react';
+import { ConditionsButton, ConditionsPanel } from '../v006/Conditions';
+import { skySettings } from '../../lib/v006/atmosphere';
 import { isCity } from '../../lib/v006/isCity';
 import type { Campus } from '../../lib/v005/columbia';
 import type { Plan } from '../../lib/v001/types';
@@ -51,7 +53,7 @@ const movement = [
   'ShiftRight',
   'Space',
 ];
-type Panel = 'map' | 'add' | 'help' | 'objects' | null;
+type Panel = 'map' | 'add' | 'help' | 'objects' | 'sky' | null;
 
 function slope(j: Journey) {
   const [x, z] = j.pos,
@@ -146,7 +148,7 @@ export default function Explorer({ plans, campus }: { plans: Plan[]; campus?: Ca
     visibility();
     const down = (e: KeyboardEvent) => {
       if (panel) {
-        if (e.code === 'Escape' && panel === 'help') show(null);
+        if ((e.code === 'Escape' && panel === 'help') || (e.code === 'KeyT' && panel === 'sky')) show(null);
         return;
       }
       if (e.altKey || e.ctrlKey || e.metaKey) return;
@@ -163,6 +165,7 @@ export default function Explorer({ plans, campus }: { plans: Plan[]; campus?: Ca
       if (e.code === 'KeyC') j.camera();
       if (e.code === 'KeyF') j.fastTravel();
       if (e.code === 'KeyM' && !j.inside && !j.visit) show('map');
+      if (e.code === 'KeyT' && boston && !j.inside && !j.visit) show('sky');
       if (e.code === 'KeyH') hide((v) => !v);
       if (e.code === 'KeyE' || e.code === 'KeyG') j.action();
       if (e.code === 'KeyR') j.reset();
@@ -184,7 +187,7 @@ export default function Explorer({ plans, campus }: { plans: Plan[]; campus?: Ca
       window.removeEventListener('keyup', up);
       window.removeEventListener('blur', clear);
     };
-  }, [audio, j, panel]);
+  }, [audio, j, panel, boston]);
   function look(e: PointerEvent<HTMLDivElement>) {
     const d = drag.current;
     if (!d || d.id !== e.pointerId) return;
@@ -225,6 +228,8 @@ export default function Explorer({ plans, campus }: { plans: Plan[]; campus?: Ca
   return (
     <main
       className={'roam4 roam5' + (hidden ? ' hide-ui' : '')}
+      data-weather={boston ? skySettings.weather : undefined}
+      data-hour={boston ? skySettings.hour.toFixed(3) : undefined}
       data-elevation={boston?.ground(...j.pos).toFixed(2)}
       data-area={boston ? 'boston' : campus ? 'umass' : 'back-bay'}
       data-ready={ready}
@@ -312,6 +317,7 @@ export default function Explorer({ plans, campus }: { plans: Plan[]; campus?: Ca
               <nav>
                 {city && (
                   <>
+                    {boston && <ConditionsButton active={panel === 'sky'} open={() => open('sky')} />}
                     <button className="frost" onClick={() => open('map')} aria-label="Map and homes">
                       <Map />
                       <span>Map</span>
@@ -575,6 +581,7 @@ export default function Explorer({ plans, campus }: { plans: Plan[]; campus?: Ca
           {notice}
         </div>
       )}
+      {panel === 'sky' && <ConditionsPanel refresh={report} close={close} />}
       {panel === 'objects' && j.nav && (
         <Review nav={j.nav} home={h} hidden={review.hidden} toggle={review.toggle} close={close} />
       )}
@@ -621,6 +628,7 @@ export default function Explorer({ plans, campus }: { plans: Plan[]; campus?: Ca
               ['O', 'Review objects in a room'],
               ['E', campus ? 'Go to door, enter or exit' : 'Route, enter or exit'],
               ['M', 'Map and homes'],
+              ...(boston ? [['T', 'Time, weather and day cycle']] : []),
               ['H', 'Hide the interface'],
               [
                 'R',

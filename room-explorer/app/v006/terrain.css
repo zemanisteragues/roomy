@@ -134,3 +134,219 @@
 .roam5[data-area='boston'] .tiles .homePin > * {
   transform: translateY(-6px);
 }
+
+.roam5 .weather6 svg {
+  color: var(--mint);
+}
+.roam5 .weather6 span {
+  font: 600 12px var(--mfont);
+}
+.roam5 dialog.conditions6 {
+  position: fixed;
+  inset: calc(var(--edge) + 54px) var(--pad) auto auto;
+  margin: 0;
+  width: min(354px, calc(100vw - 28px));
+  max-height: calc(100dvh - 90px);
+  border-radius: 22px;
+  color: #fff;
+  padding: 0;
+  background: rgba(17, 24, 31, 0.94);
+  box-shadow: 0 18px 60px #03091555;
+  overscroll-behavior: contain;
+}
+.conditions6::backdrop {
+  background: transparent;
+  backdrop-filter: none;
+}
+.conditions6 > div {
+  padding: 21px;
+}
+.conditionsHead6,
+.conditionsFoot6,
+.time6 {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+}
+.conditions6 small,
+.conditions6 h3 {
+  font: 600 11px var(--mfont);
+  letter-spacing: 0.12em;
+  text-transform: uppercase;
+  color: var(--mint);
+}
+.conditions6 h2 {
+  font-size: 20px;
+  letter-spacing: -0.035em;
+  margin: 4px 0 0;
+}
+.conditions6 h3 {
+  margin: 22px 0 12px;
+  color: #d4d8de;
+}
+.conditions6 button {
+  min-height: 35px;
+  padding: 0 10px;
+  border: 1px solid transparent;
+  border-radius: 20px;
+  font-weight: 600;
+  gap: 6px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  color: inherit;
+  background: transparent;
+  font-size: 13px;
+}
+.conditionsHead6 button {
+  background: #ffffff10;
+  padding: 0;
+  width: 35px;
+}
+.time6 {
+  margin: 22px 0 6px;
+}
+.time6 output {
+  font-size: 26px;
+  letter-spacing: -0.02em;
+  font-weight: 600;
+  font-variant-numeric: tabular-nums;
+}
+.time6 button {
+  background: #ffffff10;
+  font-size: 12px;
+}
+.roam5 .time6 svg {
+  width: 14px;
+}
+.roam5 .conditions6 input {
+  width: 100%;
+  appearance: none;
+  background: transparent;
+  height: 26px;
+  cursor: pointer;
+  padding: 0;
+  margin: 0 0 10px;
+  touch-action: pan-y;
+}
+.conditions6 input::-webkit-slider-runnable-track {
+  height: 7px;
+  border-radius: 8px;
+  background: linear-gradient(
+    90deg,
+    #414f85,
+    #dc9084 24%,
+    #fcd297 32%,
+    #a6d6f5 53%,
+    #ffc66c 69%,
+    #cd7471 77%,
+    #414f85
+  );
+}
+.conditions6 input::-webkit-slider-thumb {
+  appearance: none;
+  background: white;
+  border: 3px solid white;
+  box-shadow: 0 1px 6px #0009;
+  width: 17px;
+  height: 17px;
+  border-radius: 50%;
+  margin-top: -5px;
+}
+.conditions6 input::-moz-range-track {
+  height: 7px;
+  border-radius: 8px;
+  background: linear-gradient(
+    90deg,
+    #414f85,
+    #dc9084 24%,
+    #fcd297 32%,
+    #a6d6f5 53%,
+    #ffc66c 69%,
+    #cd7471 77%,
+    #414f85
+  );
+}
+.choices6 {
+  display: flex;
+  gap: 5px;
+}
+.choices6 button {
+  flex: 1;
+  flex-direction: column;
+  background: #ffffff0e;
+  border: 1px solid #ffffff14;
+  border-radius: 12px;
+  height: 62px;
+  padding: 0;
+  font-size: 12px;
+  min-width: 0;
+}
+.roam5 .choices6 button svg {
+  width: 21px;
+  height: 21px;
+  stroke-width: 1.65;
+}
+.roam5 .conditions6 button[aria-pressed='true'] {
+  background: #ffcc841f;
+  border-color: #ffd1909c;
+  color: var(--mint);
+}
+.roam5 .conditions6 :focus-visible {
+  outline: 2px solid var(--mint);
+  outline-offset: 2px;
+}
+.conditionsFoot6 {
+  padding-top: 16px;
+  border-top: 1px solid #ffffff24;
+  margin-top: 19px;
+}
+.conditionsFoot6 button:first-child {
+  color: #d9e0e9;
+}
+.conditionsFoot6 .mint {
+  padding: 0 23px;
+  min-height: 39px;
+}
+@media (max-width: 1180px) {
+  .roam5 .weather6 span {
+    display: none;
+  }
+  .roam5 nav .weather6 {
+    padding: 0;
+    width: 44px;
+  }
+}
+@media (max-width: 760px) {
+  .roam5[data-area='boston'] .brand span {
+    display: none;
+  }
+  .roam5 nav .weather6 {
+    width: 39px;
+  }
+}
+@media (max-width: 395px) {
+  .roam5[data-area='boston'] .identity5 {
+    gap: 6px;
+  }
+  .roam5[data-area='boston'] .brand {
+    font-size: 20px;
+  }
+  .roam5[data-area='boston'] .brand svg {
+    width: 22px;
+  }
+}
+@media (max-width: 365px) {
+  .roam5[data-area='boston'] .brand {
+    font-size: 0;
+  }
+  .roam5[data-area='boston'] .brand svg {
+    width: 28px;
+  }
+}
+@media (max-height: 555px) {
+  .roam5 dialog.conditions6 {
+    top: 10px;
+    max-height: calc(100dvh - 20px);
+  }
+}

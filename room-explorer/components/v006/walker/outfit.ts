@@ -1,4 +1,5 @@
 import * as T from 'three';
+import { atmosphere } from '../../../lib/v006/atmosphere';
 
 const { smoothstep } = T.MathUtils;
 
@@ -36,11 +37,12 @@ export function outfit(mesh: T.SkinnedMesh<T.BufferGeometry, T.MeshStandardMater
   mesh.geometry = geometry;
   const material = mesh.material.clone();
   material.onBeforeCompile = (shader) => {
+    shader.uniforms.duskFill = atmosphere.night;
     shader.vertexShader =
       'attribute vec3 pattern; varying vec3 tailoring;\n' +
       shader.vertexShader.replace('#include <begin_vertex>', '#include <begin_vertex>\n tailoring=pattern;');
     shader.fragmentShader =
-      'varying vec3 tailoring;\n' +
+      'varying vec3 tailoring; uniform float duskFill;\n' +
       shader.fragmentShader.replace(
         '#include <map_fragment>',
         /* glsl */ `
@@ -96,6 +98,14 @@ export function outfit(mesh: T.SkinnedMesh<T.BufferGeometry, T.MeshStandardMater
       }
     `,
       );
+    shader.fragmentShader = shader.fragmentShader.replace(
+      '#include <opaque_fragment>',
+      `
+      float rim=pow(1.-max(0.,dot(normal,normalize(vViewPosition))),3.);
+      outgoingLight+=duskFill*(diffuseColor.rgb*.26+vec3(.024,.04,.067)*rim);
+      #include <opaque_fragment>
+    `,
+    );
   };
   mesh.material = material;
 }
