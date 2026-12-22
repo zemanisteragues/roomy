@@ -32,6 +32,9 @@ The browser loads the street and building data and compressed elevation grid onc
 
 - The [ground renderer](../components/v006/ground/relief.ts) keeps a 9 × 9 area of 64 m tiles around the camera. The more distant surface uses larger triangles at 16 m intervals, with extra vertices along the inner edges to meet the detailed grid.
 - The [building renderer](../components/v006/Architecture.tsx) fits foundations to the slope and adds detailed facades, steps and doors nearby. Blocks farther away use simpler shapes and grouped window shading for the skyline. Street signs, trees, lighting, water, landmarks, traffic and building finishes are simulated.
+- The [sun](../lib/v006/sun.ts) updates street shadows every active frame. Two overlapping shadow maps cover the foreground and the road ahead. Aligning each map to its pixel grid keeps shadows steady as the camera moves. Touch devices with a coarse pointer use a smaller shadow texture.
+- The [car](../components/v006/vehicle/body.ts) uses separate running, brake and reverse lights. Reflections on its paint and glass come from a panorama that shifts with travel.
+- The [walker](../components/v006/walker/footing.ts) samples the slope under each boot and bends each knee independently to stay upright. Try standing across the slope at [HarborWalk](../screenshots/v006/waterfront.jpg). Nearby pedestrians also adjust their steps to the pavement.
 - The map uses [a shaded overview](../public/v006/atlas.webp) and draws nearby street and building shapes at closer zoom levels. The [route finder](../lib/v006/directions.ts) connects the player and a selected home through nearby streets. It skips blocked spans, favours wider streets and permits travel in either direction. If a road cannot be reached within 250 m on the same shore, the suggestion can be unavailable. The line is an in-game guide for manual driving.
 
 ## Rebuild and check
@@ -50,4 +53,4 @@ Before replacing the snapshot, the script checks ID uniqueness, the five demo si
 
 After a refresh, check saved home addresses and campus adjustments against the new records. Rebuild any terrain or map imagery derived from the vector geometry so that water boundaries and crossings agree.
 
-The logic suite checks height continuity at tile edges, uphill and downhill movement, vehicle clearance on Congress Street, routes between Back Bay and the campus and access from every stop to the five demo homes. The browser check visits both hills, the bridge, the waterfront and a furnished apartment. Run `npm run walkthrough:v006` to record [the tour](../screenshots/v006/tour.mp4) as well.
+The logic suite checks height continuity at tile edges, uphill and downhill movement, vehicle clearance on Congress Street, routes between Back Bay and the campus and access from every stop to the five demo homes. The browser check visits both hills, the bridge, the waterfront and a furnished apartment. On the Beacon Street drive it checks that both shadow projections stay aligned to the pixel grid and update as the car moves at 14 m/s or faster. Run `npm run walkthrough:v006` to record [the tour](../screenshots/v006/tour.mp4) as well.

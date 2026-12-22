@@ -30,6 +30,8 @@ From `room-explorer`, run `npm run dev` and open [v006](http://127.0.0.1:3000/v0
 
 [Watch the tour](screenshots/v006/tour.mp4) · [Map](screenshots/v006/map.jpg) · [Downhill drive](screenshots/v006/drive.jpg) · [Dorchester Heights](screenshots/v006/dorchester.jpg) · [Boston Common](screenshots/v006/common.jpg) · [Fort Point bridge](screenshots/v006/bridge.jpg) · [Apartment](screenshots/v006/apartment.jpg) · [Phone](screenshots/v006/mobile.jpg)
 
+Follow the new car down Beacon Street [at 54 km/h](screenshots/v006/cruise.jpg), [check the brake lights](screenshots/v006/brake.jpg) or [sprint down Dorchester Heights](screenshots/v006/sprint.jpg) in third person.
+
 ![Facing downhill from Beacon Hill in v006](screenshots/v006/beacon-hill.jpg)
 
 Back Bay and UMass Boston now share one continuous 6.8 km × 6.6 km map. The route between those two stops runs about 6.94 km along the in-game streets. You can make the whole trip without switching areas. The [map and terrain guide](docs/v006-map.md) explains the city data, hills, graphics and coverage limits.
