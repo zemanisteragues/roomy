@@ -1,0 +1,369 @@
+.roam5 {
+  --mint: #ffd190;
+  --ink: #292116;
+  --layer: rgba(20, 25, 29, 0.83);
+  --line: 1px solid #ffffff30;
+}
+.roam5 .veil4 {
+  background: linear-gradient(180deg, #09152688, transparent 20%, transparent 65%, #14120f8c);
+}
+.roam5 .brand span {
+  border-color: #ffdb9c50;
+  background: #2d211992;
+}
+.roam5 .brand svg {
+  stroke: #27201b;
+}
+.roam5 .identity5 {
+  display: flex;
+  align-items: center;
+  gap: 18px;
+}
+.roam5 .camera5 {
+  pointer-events: auto;
+  border-radius: 30px;
+  padding: 0 11px 0 16px;
+  min-height: 43px;
+  font-size: 13px;
+  font-weight: 600;
+}
+.camera5 kbd {
+  font: 600 11px var(--mfont);
+  border: 1px solid #ffffff45;
+  color: #fff2dd;
+  padding: 3px 6px;
+  border-radius: 6px;
+}
+.roam5 .frost {
+  background: linear-gradient(130deg, #33363b68, transparent), var(--layer);
+  box-shadow:
+    0 8px 24px #09101930,
+    inset 0 1px #ffffff09;
+}
+.roam5 .mint:hover {
+  background: #ffe0b0;
+}
+.roam5 button.frost:hover {
+  background: #34383d;
+}
+.roam5 .listing {
+  border-radius: 19px;
+}
+.roam5 .tripBtns button {
+  font-size: 14px;
+  gap: 7px;
+  padding: 0 12px;
+  min-height: 42px;
+}
+.roam5 .tripBtns .mint span {
+  font-size: 11px;
+  margin-left: 3px;
+}
+.roam5 .tripBtns button.jump5,
+.roam5 .v4actions button.jump5 {
+  border-color: #ffffff32;
+  background: #ffffff13;
+}
+.roam5 .tripBtns button.jump5:hover,
+.roam5 .v4actions button.jump5:hover {
+  background: #ffffff27;
+}
+.roam5 .jump5 svg {
+  fill: var(--mint);
+  color: var(--mint);
+  width: 16px;
+}
+.roam5 .atDoor5 {
+  font-size: 13px;
+  flex: 1;
+  text-align: center;
+  color: var(--mint);
+}
+.roam5 .v4map {
+  background: #191f24;
+}
+.roam5 .v4map .homeRow[aria-pressed='true'] {
+  background: #ffce8d16;
+  border-color: #ffce8d85;
+}
+.roam5 .v4map .homeRow b {
+  background: #1c282f;
+  color: var(--mint);
+}
+.roam5 .v4map .v4actions {
+  gap: 6px;
+}
+.roam5 .v4map .v4actions button {
+  flex: 1 1 auto;
+  padding: 0 9px;
+  gap: 5px;
+  white-space: nowrap;
+  font-size: 13px;
+  border-radius: 11px;
+}
+.roam5 .v4map .v4actions button svg {
+  width: 16px;
+}
+.roam5 .mapPin i:after {
+  box-shadow: 0 0 0 6px #ffc37c40;
+}
+.roam5 .hudLocation b {
+  font-size: 23px;
+}
+.roam5 .hudLocation div {
+  color: #ffe7c4;
+}
+.roam5 .speed {
+  color: var(--mint);
+}
+.roam5 .chosen {
+  background: #fff7e9;
+}
+.roam5 .chosen:hover {
+  background: #ffedcd;
+}
+.roam5 .tiles .homePin:hover path {
+  fill: #d58434;
+}
+.roam5 .tiles .lot:hover {
+  fill: #efb969;
+}
+@media (max-width: 1220px) {
+  .roam5 .tripBtns {
+    gap: 6px;
+  }
+  .roam5 .tripBtns button {
+    padding: 0 7px;
+    font-size: 13px;
+    gap: 5px;
+  }
+  .camera5 kbd {
+    display: none;
+  }
+}
+@media (max-width: 1000px) {
+  .roam5 .camera5 {
+    min-width: 43px;
+    padding: 0;
+  }
+  .camera5 span {
+    display: none;
+  }
+  .roam5 .identity5 {
+    gap: 10px;
+  }
+}
+@media (max-width: 760px) {
+  .roam5 .camera5 {
+    min-height: 39px;
+    min-width: 39px;
+  }
+  .roam5 .hudLocation b {
+    font-size: 19px;
+  }
+  .roam5 .tripBtns button {
+    padding: 0 12px;
+  }
+  .roam5 .v4map .v4actions button {
+    padding: 0 5px;
+  }
+}
+@media (max-width: 380px) {
+  .roam5 .brand span,
+  .roam5 .tripBtns .mint span {
+    display: none;
+  }
+  .roam5 .tripBtns button {
+    padding: 0 6px;
+  }
+  .roam5 .v4map .v4actions button {
+    font-size: 12px;
+  }
+  .roam5 .v4map .v4actions button:not(.jump5) svg {
+    display: none;
+  }
+}
+.roam5 .tiles .explore5 {
+  position: absolute;
+  top: 18px;
+  right: 18px;
+  display: flex;
+  align-items: center;
+  padding: 12px 18px;
+  font-weight: 700;
+  gap: 8px;
+  background: #155783;
+  color: #fff;
+  box-shadow: 0 3px 15px #1b2e3333;
+  border-radius: 13px;
+}
+.roam5 .tiles .explore5:hover {
+  background: #17466c;
+}
+@media (max-width: 760px) {
+  .roam5 .tiles .explore5 {
+    top: 10px;
+    right: 10px;
+    padding: 8px 10px;
+    font-size: 12px;
+    border-radius: 8px;
+  }
+}
+.roam5 .tiles .areas5 {
+  padding: 4px;
+  gap: 2px;
+  border-radius: 16px;
+}
+.areas5 a {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  padding: 9px 11px;
+  border-radius: 12px;
+  color: #36535d;
+  font-weight: 700;
+  text-decoration: none;
+}
+.areas5 a:hover {
+  background: #e3eeed;
+}
+.areas5 a[aria-current] {
+  background: #173c48;
+  color: #fff;
+}
+.roam5 .tiles .water5 {
+  position: absolute;
+  right: 15px;
+  top: 22px;
+  padding: 10px;
+  font-size: 14px;
+  border-radius: 12px;
+  background: #fffc;
+}
+.roam5 .stop5 {
+  cursor: pointer;
+}
+.roam5 .stop5:hover circle {
+  fill: #b35e24;
+}
+.roam5 .stopLabel5 {
+  text-anchor: middle;
+  font-weight: 700;
+  font-size: 10.5px;
+  fill: #20393d;
+  paint-order: stroke;
+  stroke: #fff;
+  stroke-width: 3.5;
+  stroke-linejoin: round;
+}
+.roam5 .v4map .stopRow5 {
+  display: flex;
+  width: 100%;
+  padding: 10px;
+  border-radius: 12px;
+  gap: 10px;
+  text-align: left;
+  justify-content: flex-start;
+  color: #f7eee0;
+}
+.stopRow5 > span {
+  width: 23px;
+  height: 23px;
+  border: 1px solid #ffffff26;
+  display: grid;
+  place-items: center;
+  border-radius: 50%;
+  font: 500 12px var(--mfont);
+  color: var(--mint);
+}
+.stopRow5 > div {
+  flex: 1;
+}
+.stopRow5 strong,
+.stopRow5 small {
+  display: block;
+}
+.stopRow5 strong {
+  font-size: 16px;
+}
+.stopRow5 small {
+  font-size: 12px;
+  color: #c0ccd1;
+  margin-top: 2px;
+  font-weight: 400;
+}
+.stopRow5 svg {
+  color: var(--mint);
+}
+.homeLabel5 {
+  margin: 16px 10px 8px;
+}
+.roam5[data-area='umass'] .hudLocation b {
+  max-width: 29vw;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  display: block;
+}
+.roam5[data-area='umass'] .listing-top .blurb {
+  flex: 1;
+}
+@media (max-width: 1080px) {
+  .roam5[data-area='umass'] .hudLocation div {
+    font-size: 9px;
+  }
+  .roam5[data-area='umass'] .hudLocation b {
+    font-size: 19px;
+  }
+}
+@media (max-width: 760px) {
+  .roam5 .tiles .areas5 {
+    border-radius: 10px;
+    padding: 3px;
+  }
+  .roam5 .tiles .areas5 a {
+    padding: 6px;
+    gap: 4px;
+    font-size: 11px;
+    border-radius: 8px;
+  }
+  .roam5 .tiles .explore5,
+  .roam5 .tiles .water5 {
+    top: 10px;
+    right: 8px;
+    font-size: 11px;
+    padding: 7px;
+    gap: 4px;
+  }
+  .roam5[data-area='umass'] .hudLocation b {
+    max-width: 75vw;
+  }
+  .roam5 .stopRow5 {
+    padding: 7px;
+  }
+}
+@media (max-width: 370px) {
+  .areas5 a svg {
+    display: none;
+  }
+}
+
+.roam5 .routeInfo .campusHome5 {
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  max-width: 51%;
+  font-size: 13px;
+  color: #fff;
+}
+.roam5[data-area='umass'] .tiles {
+  background: #9ac7d9;
+}
+.roam5[data-area='umass'] .hudLocation div {
+  white-space: nowrap;
+}
+@media (max-width: 760px) {
+  .roam5 .tiles .stopLabel5 {
+    font-size: 13px;
+  }
+}

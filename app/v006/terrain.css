@@ -1,0 +1,136 @@
+.load6 {
+  min-height: 100dvh;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  flex-direction: column;
+  gap: 18px;
+  color: #d3dfe2;
+  font-family: system-ui, sans-serif;
+  font-size: 14px;
+  background: radial-gradient(ellipse at 55% 90%, #2b4248, #101d26 80%);
+}
+.load6 > svg,
+.load6 small {
+  color: #ffdc9d;
+}
+.load6 strong {
+  font-size: 25px;
+}
+.load6 small {
+  font:
+    14px ui-monospace,
+    monospace;
+}
+.load6 button {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  background: #ffdc9d;
+  color: #19242b;
+  padding: 12px 20px;
+  border: none;
+  border-radius: 36px;
+  cursor: pointer;
+}
+.roam5[data-area='boston'] .hudLocation {
+  max-width: 39vw;
+}
+.roam5[data-area='boston'] .hudLocation b {
+  display: block;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.roam5[data-area='boston'] .hudLocation div {
+  white-space: nowrap;
+}
+.elevation6 {
+  margin: 7px auto 0 auto;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  width: max-content;
+  border-radius: 20px;
+  font: 500 11px var(--mfont);
+  background: #101c26b5;
+  color: #fff;
+  backdrop-filter: blur(12px);
+  border: 1px solid #ffffff27;
+  padding: 5px 11px;
+  text-shadow: none;
+}
+.elevation6 i {
+  height: 11px;
+  width: 1px;
+  background: #ffffff45;
+}
+.elevation6 svg {
+  width: 16px;
+  stroke: var(--mint);
+  stroke-width: 1.6;
+  fill: none;
+  stroke-linejoin: round;
+}
+.roam5[data-area='boston'] .tiles {
+  background: #c7d6d4;
+}
+.terrainTag {
+  display: flex;
+  gap: 6px;
+  align-items: center;
+  background: #fafbf8df;
+  padding: 8px 12px;
+  font-weight: 600;
+  border-radius: 30px;
+  pointer-events: none;
+}
+@media (max-width: 900px) {
+  .roam5[data-area='boston'] .hudLocation {
+    max-width: 75vw;
+    top: calc(var(--edge) + 54px);
+  }
+  .roam5[data-area='boston'] .hudLocation b {
+    font-size: 19px;
+  }
+  .elevation6 {
+    font-size: 10px;
+    margin-top: 3px;
+    padding: 3px 8px;
+  }
+}
+@media (max-height: 530px) {
+  .roam5[data-area='boston'] .hudLocation {
+    display: none;
+  }
+}
+@media (max-width: 760px) {
+  .roam5[data-area='boston'] .tiles .mapButtons {
+    flex-direction: column;
+    gap: 1px;
+    right: 9px;
+    bottom: 9px;
+  }
+  .roam5[data-area='boston'] .mapButtons button {
+    width: 35px;
+    height: 35px;
+  }
+  .roam5[data-area='boston'] .tiles .terrainTag {
+    display: none;
+  }
+  .roam5[data-area='boston'] .tiles .credit {
+    font-size: 9px;
+    left: 5px;
+    bottom: 5px;
+  }
+}
+/* Scale the marker in map coordinates. CSS scaling the group also moves the
+   projected address on mobile for buildings far from the map origin. */
+.roam5[data-area='boston'] .tiles .homePin {
+  scale: none;
+  transform-box: view-box;
+  transform-origin: 0 0;
+}
+.roam5[data-area='boston'] .tiles .homePin > * {
+  transform: translateY(-6px);
+}
