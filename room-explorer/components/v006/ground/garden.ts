@@ -1,5 +1,7 @@
 import * as T from 'three';
 import type { City } from '../../../lib/v006/city';
+import ponds from '../../../public/v006/ponds.json';
+import { atmosphere } from '../../../lib/v006/atmosphere';
 import { seeded } from '../../v001/furniture/materials';
 import { instances, Model } from '../../v003/streets/geometry';
 import { growTrees, leaves } from '../../v003/streets/trees';
@@ -8,6 +10,7 @@ import { water, sailboat } from '../../v005/campus/ground/harbor';
 import type { Fixture } from './fixtures';
 import { streetPlates } from './signs';
 import { groundCover, leavesMaterial, roundCrown } from './foliage';
+import { halos, lanternMaterial, pools } from './lamps';
 
 function bridgePanel() {
   const m = new Model();
@@ -47,6 +50,10 @@ function lantern() {
   cylinder(4.47, 4.51, 0.28, 0.28, trim);
   cylinder(4.51, 4.66, 0.28, 0.12);
   cylinder(4.65, 4.77, 0.12, 0.027);
+  // Bronze beadwork on the lantern and a reflector around the base.
+  cylinder(4.5, 4.53, 0.283, 0.272, 0xaf8955);
+  cylinder(4.74, 4.81, 0.052, 0.029, 0xb69163);
+  cylinder(0.33, 0.38, 0.162, 0.158, 0xd69042);
   return post.finish();
 }
 
@@ -81,7 +88,10 @@ export function garden(city: City, images: T.Texture[]) {
   );
   const rail = instances(bridgePanel(), metal, 8192);
   const panel = new T.Matrix4();
-  const lamp = instances(lantern(), metal, 768);
+  const lamp = instances(lantern(), lanternMaterial(), 768);
+  const glow = halos(lamp.mesh);
+  const spill = pools(city.ground);
+  let lampsOn = false;
   const seat = instances(bench(), metal, 200);
   const meshes = [
     ...maple.flatMap((m) => [m.trunk.mesh, m.crown.mesh]),
@@ -110,7 +120,13 @@ export function garden(city: City, images: T.Texture[]) {
     pz = Infinity;
   const tint = new T.Color();
   function update({ x, z }: T.Vector3) {
-    if ((px - x) ** 2 + (pz - z) ** 2 < 36) return;
+    const lit = atmosphere.night.value + atmosphere.dusk.value > 0.001;
+    glow.visible = spill.mesh.visible = lit;
+    if ((px - x) ** 2 + (pz - z) ** 2 < 36) {
+      if (lit && !lampsOn) spill.update(lamp.mesh, x, z);
+      lampsOn = lit;
+      return;
+    }
     px = x;
     pz = z;
     for (const m of meshes) m.count = 0;
@@ -165,18 +181,64 @@ export function garden(city: City, images: T.Texture[]) {
         }
       }
     plates.update(markers);
+    glow.count = lamp.mesh.count;
+    if (lit) spill.update(lamp.mesh, x, z);
+    lampsOn = lit;
     for (const m of meshes) {
+      // Only the compacted prefix changed. In particular the long bridge
+      // rail buffer is usually empty while driving through the city.
+      if (!m.count) continue;
+      m.instanceMatrix.clearUpdateRanges();
+      m.instanceMatrix.addUpdateRange(0, m.count * 16);
       m.instanceMatrix.needsUpdate = true;
-      if (m.instanceColor) m.instanceColor.needsUpdate = true;
+      if (m.instanceColor) {
+        m.instanceColor.clearUpdateRanges();
+        m.instanceColor.addUpdateRange(0, m.count * 3);
+        m.instanceColor.needsUpdate = true;
+      }
     }
   }
-  return { meshes: [...meshes, plates.mesh], update, canopy, sheet, signs: plates.map };
+  return { meshes: [...meshes, plates.mesh, glow, spill.mesh], update, canopy, sheet, signs: plates.map };
 }
 
 export function ocean(city: City, sky: T.Texture) {
   const sea = water(sky);
+  Object.assign(sea.material.uniforms, {
+    night: atmosphere.night,
+    dusk: atmosphere.dusk,
+    cloud: atmosphere.cloud,
+    mist: atmosphere.fog,
+  });
+  // Keep the wave normals and the reflected sky in sync with the light.
+  // Break distant lights into vertical glints along individual wave crests.
+  sea.material.fragmentShader =
+    'uniform float night, dusk, cloud, mist;\n' +
+    sea.material.fragmentShader.replace(
+      'gl_FragColor = vec4(sea,1.);',
+      `
+      vec3 horizonColor = mix(vec3(.54,.64,.71),vec3(.83,.38,.19),dusk*(1.-cloud));
+      horizonColor = mix(horizonColor,vec3(.041,.065,.12),night);
+      float grazing = pow(1.-max(.0,v.y),4.);
+      vec3 grey = vec3(dot(sea,vec3(.24,.59,.17)));
+      sea = mix(sea,grey*vec3(.51,.65,.78),cloud*.83);
+      sea = mix(sea,horizonColor,.42*dusk*(1.-cloud)*grazing);
+      sea *= mix(vec3(1.),vec3(.047,.084,.17),night);
+      float glint = smoothstep(.83,.975,fract(dot(r.xz,vec2(4.56,2.91))))*grazing;
+      sea += vec3(.17,.092,.032)*night*glint*pow(1.-a,2.);
+      sea = mix(sea,horizonColor,mist*smoothstep(10.,186.,dist));
+      gl_FragColor = vec4(sea,1.);
+    `,
+    );
   sea.position.set(-2200, 0, -2300);
   sea.scale.setScalar(1.5);
+  // Inland basins share the sea shader and clock, but their surfaces sit
+  // at the surveyed rim. Keep the shoreline inside the collision polygon.
+  const lakes = ponds.map(({ ring, level }) => {
+    const outline = new T.Shape(city.land[ring].map(([x, z]) => new T.Vector2(x, -z)));
+    const lake = new T.Mesh(new T.ShapeGeometry(outline).rotateX(-Math.PI / 2), sea.material);
+    lake.position.y = level;
+    return lake;
+  });
   const yachts = instances(
     sailboat(),
     new T.MeshStandardMaterial({ vertexColors: true, side: T.DoubleSide, roughness: 0.57 }),
@@ -198,7 +260,7 @@ export function ocean(city: City, sky: T.Texture) {
     yachts.at(x, 0, z, rand() * 1.3 - 0.7, s, s, s);
   }
   return {
-    meshes: [sea, yachts.mesh],
+    meshes: [sea, ...lakes, yachts.mesh],
     update: (time: number) => {
       sea.material.uniforms.time.value = time;
     },

@@ -3,6 +3,7 @@ import type { Building, Entry } from '../../../lib/v005/site';
 import { Batch, Facade } from '../../v002/buildings/batch';
 import type { Paint } from '../../v003/buildings/materials';
 import type { GroundFloor } from '../../v005/buildings/footprints';
+import { atmosphere } from '../../../lib/v006/atmosphere';
 
 // The GIS includes the drum, lantern and plinth at 24 Beacon Street as
 // overlapping full-height polygons. Replace these with a single roof detail.
@@ -53,7 +54,7 @@ function stateFront(batch: Batch, base: number, entry?: Entry) {
         const wh = y === -10 ? 4.53 : 3.44,
           ww = Math.min(1.86, bay * 0.54);
         f.box(trim, x, y, 0.46, ww + 0.33, wh + 0.32, 0.22);
-        f.box(k % 3 === 0 ? 0x293b45 : 0x394d59, x, y, 0.59, ww, wh, 0.11);
+        f.box(k % 3 === 0 ? 0x677d89 : 0x8394a1, x, y, 0.59, ww, wh, 0.11, 'window');
         f.box(trim, x, y, 0.67, 0.093, wh, 0.052);
         for (const v of [-0.19, 0.19]) f.box(trim, x, y + v * wh, 0.67, ww, 0.074, 0.052);
         f.box(trim, x, y - wh / 2 - 0.18, 0.49, ww + 0.55, 0.16, 0.52);
@@ -122,7 +123,7 @@ function stateHouse(group: T.Group, batch: Batch, base: number, gold: T.Material
     const arc = (k * Math.PI) / 16;
     const f = new Facade(batch, x, z, arc, base);
     f.box(ivory, 0, 1.67, 8.63, 1.73, 6.87, 0.72);
-    f.box(slate, 0, 2.34, 9.011, 1.28, 4.29, 0.07);
+    f.box(slate, 0, 2.34, 9.011, 1.28, 4.29, 0.07, 'window');
     f.box(ivory, 0, 2.35, 9.15, 0.17, 4.4, 0.35);
     f.box(ivory, 0, 4.91, 9.04, 1.89, 0.48, 0.86);
     f.box(copper, 0, 5.15, 9.18, 1.91, 0.1, 0.79);
@@ -190,6 +191,43 @@ export function rooflines(
     roughness: 0.29,
     envMapIntensity: 1.24,
   });
+  // A soft upward wash on the portico columns and a gilded highlight
+  // over the Common, both baked into the two existing material passes.
+  gold.onBeforeCompile = (s) => {
+    s.uniforms.night = atmosphere.night;
+    s.uniforms.dusk = atmosphere.dusk;
+    s.vertexShader =
+      'varying float gilt;\n' +
+      s.vertexShader.replace('#include <begin_vertex>', '#include <begin_vertex>\n gilt=.39+.31*normal.x;');
+    s.fragmentShader =
+      'uniform float night,dusk; varying float gilt;\n' +
+      s.fragmentShader.replace(
+        '#include <emissivemap_fragment>',
+        'totalEmissiveRadiance=vec3(1.,.435,.063)*max(night,.56*dusk)*gilt;',
+      );
+  };
+  const columns = new T.MeshStandardMaterial({ roughness: 0.73 });
+  columns.onBeforeCompile = (s) => {
+    s.uniforms.night = atmosphere.night;
+    s.uniforms.dusk = atmosphere.dusk;
+    s.vertexShader =
+      'varying float span;\n' +
+      s.vertexShader.replace(
+        '#include <begin_vertex>',
+        `
+      #include <begin_vertex>
+      vec2 dist=(instanceMatrix*vec4(position,1.)).xz-vec2(-2070.15,-4894.8);
+      span=dot(dist,vec2(.97967,-.20063));`,
+      );
+    s.fragmentShader =
+      'varying float span; uniform float night,dusk;\n' +
+      s.fragmentShader.replace(
+        '#include <emissivemap_fragment>',
+        `
+      float uplight=.19-.075*cos(span*1.575);
+      totalEmissiveRadiance=diffuseColor.rgb*vec3(1.,.6,.32)*uplight*max(night,dusk*.51);`,
+      );
+  };
   const doors = new Map(entries.map((e) => [e.buildingId, e]));
   for (const b of buildings) {
     if (b.id !== 'b127509' && b.id !== 'b129266') continue;
@@ -197,12 +235,13 @@ export function rooflines(
     const base = sample(b, doors.get(b.id)).floor + b.height;
     if (b.id === 'b127509') stateHouse(group, batch, base, gold, doors.get(b.id));
     else prudential(batch, base);
-    group.add(batch.finish(paint));
+    group.add(batch.finish(b.id === 'b127509' ? { ...paint, trim: columns } : paint));
   }
   const meshes = group.children.filter((o) => o instanceof T.Mesh);
   return {
     group,
     dispose() {
+      columns.dispose();
       for (const m of meshes) m.material.dispose();
     },
   };

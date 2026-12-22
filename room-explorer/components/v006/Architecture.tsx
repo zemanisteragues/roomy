@@ -15,6 +15,7 @@ import { elevation } from '../v005/buildings/elevations';
 import { buildLandmarks, custom } from '../v005/campus/architecture/landmarks';
 import { survey, threshold, stoops } from './architecture/foundations';
 import { horizon } from './architecture/horizon';
+import { lightWindows } from './architecture/windows';
 import { rooflines, roofPart } from './architecture/landmarks';
 
 const bricks = ['diff', 'nor_gl', 'arm'].map((k) => '/v003/buildings/brick_wall_006_' + k + '_1k.jpg');
@@ -51,10 +52,27 @@ export function architecture(city: City, entries: Entry[], paint: Paint) {
   const resident = new Map<Tile, Block>();
   const near = new Set<Tile>();
   const here = new T.Vector2(Infinity, Infinity);
+  const centre = here.clone();
+  let nearby: Tile[] = [];
+  let pending = false;
+
+  function evict(tile: Tile, block: Block) {
+    group.remove(block.shell);
+    release(block.shell);
+    resident.delete(tile);
+  }
 
   function update(x: number, z: number) {
-    if (Math.abs(here.x - x) + Math.abs(here.y - z) < 1.5) return;
+    const distance = Math.abs(here.x - x) + Math.abs(here.y - z);
+    if (!pending && distance < 1.5) return;
     here.set(x, z);
+    // Reuse the nearby set for the next 64 m. Its margin includes the
+    // full retention radius, so even a U-turn never drops a visible block.
+    if (here.distanceToSquared(centre) > 64 ** 2) {
+      centre.copy(here);
+      for (const [tile, block] of resident) if (tile.bounds.distanceToPoint(here) > 205) evict(tile, block);
+      nearby = tiles.filter(({ bounds }) => bounds.distanceToPoint(here) <= 205 + 64);
+    }
     for (const { entry, group } of doors) group.visible = Math.hypot(entry.x - x, entry.z - z) < 170;
     for (const { group, bounds } of campus.sections)
       group.visible =
@@ -63,17 +81,25 @@ export function architecture(city: City, entries: Entry[], paint: Paint) {
         z > bounds.min.z - 1150 &&
         z < bounds.max.z + 1150;
     near.clear();
-    for (const tile of tiles) {
+    // Spread coincident detail transitions across successive frames. The
+    // old silhouette stays visible until its replacement is ready. Jumps
+    // and close façades always resolve in the same frame.
+    let built = false;
+    pending = false;
+    for (const tile of nearby) {
       const dist = tile.bounds.distanceToPoint(here);
       let block = resident.get(tile);
       if (dist > (block?.shell.visible ? 152 : 143)) {
         if (!block) continue;
         block.shell.visible = false;
-        if (dist > 205) {
-          group.remove(block.shell);
-          release(block.shell);
-          resident.delete(tile);
-        }
+        if (dist > 205) evict(tile, block);
+        continue;
+      }
+      const detail = dist < (block?.detailed?.visible ? 43 : 37);
+      const level = detail ? 'detailed' : 'simplified';
+      if (!block?.[level] && built && distance < 12 && dist > 26) {
+        if (block?.shell.visible) near.add(tile);
+        pending = true;
         continue;
       }
       near.add(tile);
@@ -84,10 +110,24 @@ export function architecture(city: City, entries: Entry[], paint: Paint) {
       }
       const { shell, fronts } = block;
       shell.visible = true;
-      const detail = dist < (block.detailed?.visible ? 43 : 37);
-      const level = detail ? 'detailed' : 'simplified';
       if (!block[level]) {
+        built = true;
         const facades = elevation(fronts, paint, detail, stoop);
+        // The parcel survey gives a conservative bound without iterating
+        // through thousands of window, cornice and railing transforms.
+        const { min, max } = tile.bounds;
+        let low = Infinity,
+          high = -Infinity;
+        for (const lot of tile.lots) {
+          low = Math.min(low, lot.grade!.bottom);
+          high = Math.max(high, lot.grade!.floor + lot.top);
+        }
+        const sphere = new T.Box3(new T.Vector3(min.x, low, min.y), new T.Vector3(max.x, high, max.y))
+          .expandByScalar(3)
+          .getBoundingSphere(new T.Sphere());
+        for (const mesh of facades.children) {
+          if (mesh instanceof T.InstancedMesh) mesh.boundingSphere = sphere;
+        }
         block[level] = facades;
         shell.add(facades);
       }
@@ -132,7 +172,10 @@ function Architecture({ city, entries, j }: Props) {
   const street = useLoader(HDRLoader, '/v003/reflections.hdr');
   const interiors = useLoader(HDRLoader, rooms);
   const maps = useLoader(T.TextureLoader, bricks);
-  const paint = useMemo(() => makePaint(maps, street, interiors, true), [maps, street, interiors]);
+  const paint = useMemo(
+    () => lightWindows(makePaint(maps, street, interiors, true)),
+    [maps, street, interiors],
+  );
   const model = useMemo(() => architecture(city, entries, paint), [city, entries, paint]);
   useEffect(() => model.dispose, [model]);
   useEffect(

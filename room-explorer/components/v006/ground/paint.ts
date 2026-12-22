@@ -2,7 +2,9 @@ import * as T from 'three';
 import type { Point } from '../../../lib/navigation';
 import type { City } from '../../../lib/v006/city';
 import { canvas } from '../../v003/streets/geometry';
-import { common, type Fixture } from './fixtures';
+import { atmosphere } from '../../../lib/v006/atmosphere';
+import { headlights } from '../vehicle/lights';
+import { common, hasCrossing, type Fixture } from './fixtures';
 
 // Red encodes asphalt, green encodes paving and blue marks traffic paint
 // on the road or brick on the sidewalk. Unmarked terrain is grass. Alpha
@@ -79,19 +81,26 @@ function accessCover(c: CanvasRenderingContext2D) {
     }
 }
 
+// Each bit indicates a clear left shoulder, centreline or right shoulder.
+// Share the visibility samples between tiles and texture resolutions.
+const clearance = new WeakMap<Point[], Uint8Array>();
+const left = 1,
+  middle = 2,
+  right = 4;
 function markers(
+  city: City,
   path: Point[],
   half: number,
   direction: string,
   name: string,
   c: CanvasRenderingContext2D,
-  detail: boolean,
+  bridge: boolean,
 ) {
   const meter = [0];
   for (let i = 1; i < path.length; i++)
     meter.push(meter[i - 1] + Math.hypot(path[i][0] - path[i - 1][0], path[i][1] - path[i - 1][1]));
   const length = meter.at(-1)!;
-  if (length < 17 || /alley|ramp|private/i.test(name)) return;
+  if ((!bridge && length < 17) || /alley|ramp|private/i.test(name)) return;
   // Keep the lane offsets even through winding streets.
   function at(d: number) {
     let i = 1;
@@ -107,8 +116,13 @@ function markers(
       nz: (b[0] - a[0]) / span,
     };
   }
+  function allowed({ x, z, nx, nz }: ReturnType<typeof at>, offset: number, margin = 0.45) {
+    return city.clearOfRoad(x + nx * offset, z + nz * offset, margin, name);
+  }
   const stripe = (d: number) => {
-    const { x, z, nx, nz } = at(d);
+    const p = at(d);
+    if (![-half, 0, half].every((offset) => allowed(p, offset, 1.55))) return;
+    const { x, z, nx, nz } = p;
     c.save();
     c.translate(x, z);
     c.rotate(Math.atan2(nz, nx));
@@ -117,33 +131,63 @@ function markers(
     for (let i = 0; i < count; i++) c.fillRect(((i + 0.25) * half * 2) / count - half, -1.52, 0.44, 3.04);
     c.restore();
   };
-  const zebra = length > 48 && !/interstate|expressway|tunnel|morrissey|highway/i.test(name);
+  // A survey seam in the middle of a bridge is not a junction. Carry both
+  // lane borders and the centreline through it without a crosswalk or gap.
+  const zebra = !bridge && hasCrossing(name, length);
   if (zebra) {
     stripe(9.1);
     if (length > 80) stripe(length - 9.1);
   }
-  const start = zebra ? 11.75 : 6.5,
-    end = length - (zebra && length > 80 ? 11.75 : 6.5);
+  const start = bridge ? 0 : zebra ? 11.75 : 6.5,
+    end = bridge ? length : length - (zebra && length > 80 ? 11.75 : 6.5);
   const sections: ReturnType<typeof at>[] = [];
   for (let u = start; u < end; u += 1.5) sections.push(at(u));
   sections.push(at(end));
+  // Survey lines can also cross midway along a street. Stop the markings
+  // where another road begins, even on a continuous bridge record.
+  let visible = clearance.get(path);
+  if (!visible) {
+    visible = Uint8Array.from(
+      sections,
+      (p) =>
+        (allowed(p, 0.63 - half) ? left : 0) |
+        (allowed(p, 0) ? middle : 0) |
+        (allowed(p, half - 0.63) ? right : 0),
+    );
+    clearance.set(path, visible);
+  }
   function stroke(offset: number, width: number, color: string) {
     c.beginPath();
-    for (const p of sections) c.lineTo(p.x + p.nx * offset, p.z + p.nz * offset);
+    const track = Math.abs(offset) < 1 ? middle : offset < 0 ? left : right;
+    let drawing = false;
+    for (let i = 0; i < sections.length; i++) {
+      if (!(visible![i] & track)) {
+        drawing = false;
+        continue;
+      }
+      const p = sections[i],
+        x = p.x + p.nx * offset,
+        z = p.z + p.nz * offset;
+      if (drawing) c.lineTo(x, z);
+      else c.moveTo(x, z);
+      drawing = true;
+    }
     c.strokeStyle = color;
     c.lineWidth = width;
     c.stroke();
   }
   c.lineCap = 'butt';
   for (const side of [-1, 1]) {
-    if (detail) {
+    if (!bridge) {
       // Granite curb joints and occasional storm drains, aligned to the
       // original street so a tile boundary never restarts the pattern.
       c.setLineDash([0.037, 1.64]);
       stroke(side * (half + 0.21), 0.23, '#007800');
       c.setLineDash([]);
       for (let d = start + (side > 0 ? 4.5 : 13.8); d < end; d += 32.5) {
-        const { x, z, nx, nz } = at(d);
+        const p = at(d);
+        if (!allowed(p, side * (half - 0.3))) continue;
+        const { x, z, nx, nz } = p;
         c.save();
         c.translate(x + nx * side * (half - 0.3), z + nz * side * (half - 0.3));
         c.rotate(Math.atan2(nz, nx));
@@ -160,7 +204,8 @@ function markers(
         stroke(side * (center + tire), 0.67, '#f40000');
         stroke(side * (center + tire), 0.34, '#e60000');
       }
-    stroke(side * (half - 0.63), 0.124, ivory);
+    const median = /interstate|expressway/i.test(name) && side === (direction === 'TF' ? 1 : -1);
+    stroke(side * (half - 0.63), 0.124, median ? gold : ivory);
     if (!direction) stroke(side * 0.132, 0.128, gold);
   }
   if (direction && half >= 4) {
@@ -168,7 +213,7 @@ function markers(
     stroke(0, 0.145, ivory);
     c.setLineDash([]);
   }
-  if (detail)
+  if (!bridge)
     for (let d = start + 10; d < end - 3; d += 57) {
       const { x, z, nx, nz } = at(d);
       c.save();
@@ -238,6 +283,11 @@ export function paint(city: City, fixtures: Fixture[], x: number, z: number, ppm
     for (const p of paths) stroke(p.path, p.width - 0.16, brick);
   }
   for (const b of buildings) stroke(b, 4.6, '#00b500');
+  // The short embankment outside a bridge parapet is faced with stone
+  // down to the waterline. Lay it under the regular lanes and sidewalks.
+  for (const s of streets) {
+    if (city.bridges.includes(s.id)) stroke(s.line, s.width + 15, '#007200');
+  }
   for (const s of streets) {
     // In the historic blocks the shopping frontages continue all the way
     // to the sidewalk. Derive the finish from the street, never the tile.
@@ -258,7 +308,7 @@ export function paint(city: City, fixtures: Fixture[], x: number, z: number, ppm
   for (const s of lanes) stroke(s.line, s.width - 0.91, asphalt);
   if (ppm >= 4) {
     for (const s of lanes)
-      markers(s.path, s.width * 0.5, s.direction, s.name, c, !city.bridges.includes(s.id));
+      markers(city, s.path, s.width * 0.5, s.direction, s.name, c, city.bridges.includes(s.id));
     // Cast-iron radial tree grates cut into pavement. Painting them into
     // the same material keeps the rings flush on a sloping sidewalk.
     for (const f of fixtures) {
@@ -344,6 +394,8 @@ export function surface(images: T.Texture[], mask: T.Texture, turf: T.Texture) {
   m.onBeforeCompile = (shader) => {
     const [asphalt, ridges, tar, stone, grain, slab] = images;
     Object.assign(shader.uniforms, {
+      wetness: atmosphere.wet,
+      snowCover: atmosphere.snow,
       asphalt: { value: asphalt },
       ridges: { value: ridges },
       tar: { value: tar },
@@ -358,6 +410,7 @@ export function surface(images: T.Texture[], mask: T.Texture, turf: T.Texture) {
     shader.fragmentShader =
       `
       varying vec3 land;
+      uniform float wetness, snowCover;
       uniform sampler2D asphalt, ridges, tar, stone, grain, slab, turf;
     ` +
       shader.fragmentShader
@@ -419,6 +472,15 @@ export function surface(images: T.Texture[], mask: T.Texture, turf: T.Texture) {
       vec3 lawn=mix(meadow,sidewalk,walk);
       float stripe=paint*(1.-smoothstep(43.,79.,dist));
       vec3 albedo=mix(mix(lawn,street,road),lines, stripe*min(1.,wear));
+      // Uneven wet patches collect in the asphalt. Plowed lanes hold less
+      // snow than verges, unmown lawns and sheltered strips by the curb.
+      float standing=wetness*smoothstep(.22,.67,patches*.65+tufts*.35)*road;
+      albedo*=1.-wetness*(.15+.27*road)*(1.-stripe);
+      float bank=1.-smoothstep(.55,.96,tarWeight);
+      float drift=mix(.78+.19*patches,.48+.35*tufts,walk);
+      drift=mix(drift,.11*tufts+.63*bank,road);
+      vec3 ice=vec3(.72,.79,.87)*(.78+blades*.25+patches*.12);
+      albedo=mix(albedo,ice,snowCover*drift*(1.-.82*stripe));
       diffuseColor.rgb=albedo*mask.a;
     `,
         )
@@ -427,7 +489,7 @@ export function surface(images: T.Texture[], mask: T.Texture, turf: T.Texture) {
           `
       float roughnessFactor=mix(.955,texture2D(slab,sUv).g*.89,walk);
       roughnessFactor=mix(roughnessFactor,texture2D(tar,aUv).g*.76+.08*patches,road);
-      roughnessFactor=clamp(roughnessFactor,.58,.99);
+      roughnessFactor=mix(clamp(roughnessFactor,.58,.99),.21,wetness*(.31+.33*road)+.36*standing);
     `,
         )
         .replace(
@@ -435,9 +497,10 @@ export function surface(images: T.Texture[], mask: T.Texture, turf: T.Texture) {
           `
       vec2 grooves=mix(vec2(blades-.5,tufts-.5)*.28,texture2D(grain,sUv).rg-.5,walk);
       grooves=mix(grooves,texture2D(ridges,aUv).rg-.5,road);
-      normal=normalize(normal+mat3(viewMatrix)*vec3(grooves.x,0.,-grooves.y)*1.48);
+      normal=normalize(normal+mat3(viewMatrix)*vec3(grooves.x,0.,-grooves.y)*1.48*(1.-.86*standing));
     `,
         );
+    headlights(shader);
   };
   return m;
 }

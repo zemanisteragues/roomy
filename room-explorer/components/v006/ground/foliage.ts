@@ -1,4 +1,5 @@
 import * as T from 'three';
+import { atmosphere } from '../../../lib/v006/atmosphere';
 import type { City } from '../../../lib/v006/city';
 import { seeded } from '../../v001/furniture/materials';
 import { instances } from '../../v003/streets/geometry';
@@ -37,15 +38,29 @@ export function leavesMaterial(canopy: T.Texture, distant = false) {
     const weight = distant
       ? 'smoothstep(77.,103.,range)*(1.-smoothstep(305.,378.,range))'
       : '(1.-smoothstep(99.,121.,range))';
-    s.fragmentShader = s.fragmentShader
-      .replace(
-        '#include <alphatest_fragment>',
-        'float range=length(vViewPosition);\n diffuseColor.a*=' + weight + ';\n#include <alphatest_fragment>',
-      )
-      .replace(
-        '#include <normal_fragment_begin>',
-        '#include <normal_fragment_begin>\n normal*=faceDirection;',
-      );
+    s.uniforms.snowCover = atmosphere.snow;
+    s.fragmentShader =
+      'uniform float snowCover;\n' +
+      s.fragmentShader
+        .replace(
+          '#include <color_fragment>',
+          `
+        #include <color_fragment>
+        float leaf=dot(diffuseColor.rgb, vec3(.28,.61,.11));
+        vec3 frost=mix(vec3(.035,.044,.052),vec3(.77,.82,.90),smoothstep(.03,.23,leaf));
+        diffuseColor.rgb=mix(diffuseColor.rgb,frost,snowCover*.985);
+      `,
+        )
+        .replace(
+          '#include <alphatest_fragment>',
+          'float range=length(vViewPosition);\n diffuseColor.a*=' +
+            weight +
+            ';\n#include <alphatest_fragment>',
+        )
+        .replace(
+          '#include <normal_fragment_begin>',
+          '#include <normal_fragment_begin>\n normal*=faceDirection;',
+        );
   };
   return m;
 }

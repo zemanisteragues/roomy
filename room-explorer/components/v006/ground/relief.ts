@@ -125,22 +125,51 @@ export function relief(city: City, images: T.Texture[]) {
     root.remove(t.mesh);
     tiles.delete(id);
   }
-  const near = window.matchMedia('(pointer: coarse)').matches ? 20 : 30;
+  // At 24 pixels per metre a 13 cm stripe still spans three texels.
+  // Cap each high resolution canvas at 1632px to bound texture uploads.
+  const near = window.matchMedia('(pointer: coarse)').matches ? 18 : 24;
+  const pending: { id: number; ppm: number; d: number }[] = [];
+  function refine() {
+    const next = pending.pop();
+    if (!next) return;
+    const t = tiles.get(next.id)!;
+    const pos = t.mesh.geometry.attributes.position;
+    const mask = paint(city, fixtures.get(next.id) ?? [], pos.getX(0), pos.getZ(0), next.ppm);
+    t.mesh.material.map!.dispose();
+    t.mesh.material.map = mask;
+    t.ppm = next.ppm;
+  }
   let cx = Infinity,
     cz = Infinity,
     px = Infinity,
     pz = Infinity;
   function update({ x, z }: T.Vector3) {
-    if ((x - px) ** 2 + (z - pz) ** 2 < 25) return;
+    if ((x - px) ** 2 + (z - pz) ** 2 < 16) return refine();
+    pending.length = 0;
     px = x;
     pz = z;
     const a = Math.floor(x / tileSize),
       b = Math.floor(z / tileSize);
     if (cx !== a || cz !== b) {
+      if (!Number.isFinite(cx)) {
+        far.geometry.dispose();
+        far.geometry = distant(city, (a - radius) * tileSize, (b - radius) * tileSize);
+        (far.geometry.attributes.position as T.BufferAttribute).setUsage(T.DynamicDrawUsage);
+      } else {
+        // The outer ring has fixed topology. Keep its seam fans and GPU
+        // buffers and resample only the height field as the 9x9 grid moves.
+        const p = far.geometry.attributes.position;
+        for (let n = 0; n < p.count; n++) {
+          const wx = p.getX(n) + (a - cx) * tileSize,
+            wz = p.getZ(n) + (b - cz) * tileSize;
+          p.setXYZ(n, wx, city.ground(wx, wz), wz);
+        }
+        p.needsUpdate = true;
+        far.geometry.computeVertexNormals();
+        far.geometry.boundingSphere = null;
+      }
       cx = a;
       cz = b;
-      far.geometry.dispose();
-      far.geometry = distant(city, (cx - radius) * tileSize, (cz - radius) * tileSize);
     }
     const old = new Set(tiles.keys());
     for (let i = a - radius; i <= a + radius; i++)
@@ -156,26 +185,28 @@ export function relief(city: City, images: T.Texture[]) {
         // A little hysteresis avoids texture churn when crossing corners.
         const ppm =
           d < (t?.ppm === near ? 29 : 20) ** 2 ? near : d < ((t?.ppm || 0) >= 8 ? 100 : 86) ** 2 ? 8 : 2;
-        if (t?.ppm === ppm) continue;
-        const mask = paint(city, fixtures.get(id) ?? [], u, v, ppm);
-        if (!t) {
-          const mesh = new T.Mesh(patch(city, u, v), surface(images, mask, turf));
-          mesh.receiveShadow = true;
-          root.add(mesh);
-          tiles.set(id, { mesh, ppm });
-        } else {
-          t.mesh.material.map!.dispose();
-          t.mesh.material.map = mask;
-          t.ppm = ppm;
+        if (t) {
+          // Keep the existing mask visible until the replacement is ready.
+          // At most one detail change is uploaded per frame while moving.
+          if (t.ppm !== ppm) pending.push({ id, ppm, d });
+          continue;
         }
+        const mask = paint(city, fixtures.get(id) ?? [], u, v, ppm);
+        const mesh = new T.Mesh(patch(city, u, v), surface(images, mask, turf));
+        mesh.receiveShadow = true;
+        root.add(mesh);
+        tiles.set(id, { mesh, ppm });
       }
     for (const id of old) drop(id);
+    pending.sort((a, b) => b.d - a.d);
+    refine();
   }
   function dispose() {
     far.geometry.dispose();
     far.material.dispose();
     turf.dispose();
     for (const id of tiles.keys()) drop(id);
+    pending.length = 0;
     px = pz = cx = cz = Infinity;
   }
   return { root, update, dispose };

@@ -1,5 +1,8 @@
 import * as T from 'three';
+import { Earcut } from 'three/src/extras/Earcut.js';
 import type { Tile } from '../../v005/buildings/footprints';
+import { atmosphere } from '../../../lib/v006/atmosphere';
+import { interiorLight } from './windows';
 
 // At a distance, shade whole walls in one pass. The local bay spacing
 // matches the near façades. Filter sub-pixel mullions before they shimmer.
@@ -7,17 +10,29 @@ export function horizonMaterial() {
   const material = new T.MeshBasicMaterial({ vertexColors: true });
   material.customProgramCacheKey = () => 'boston-horizon';
   material.onBeforeCompile = (shader) => {
-    const varying = 'varying vec3 vBay;\n';
+    const varying = 'varying vec3 vBay; flat varying vec3 vOrigin, vPitch;\n';
+    shader.uniforms.night = atmosphere.night;
+    shader.uniforms.dusk = atmosphere.dusk;
     shader.vertexShader =
       varying +
-      'attribute vec3 bay;\n' +
-      shader.vertexShader.replace('#include <begin_vertex>', '#include <begin_vertex>\n vBay=bay;');
+      'attribute vec3 bay; attribute vec2 pitch;\n' +
+      shader.vertexShader.replace(
+        '#include <begin_vertex>',
+        `
+        #include <begin_vertex>
+        vBay=vec3(bay.xy,bay.z<0. ? 2. : step(.01,bay.z));
+        vPitch=vec3(pitch.x,abs(bay.z),pitch.y);
+        vOrigin=position-vPitch*bay.xyx;
+      `,
+      );
     shader.fragmentShader =
       varying +
+      interiorLight +
       shader.fragmentShader.replace(
         '#include <color_fragment>',
         /* glsl */ `
       #include <color_fragment>
+      vec3 lamps=vec3(0.);
       if (vBay.z > .5) {
         float tower=step(1.5,vBay.z);
         vec2 p=fract(vBay.xy);
@@ -34,7 +49,17 @@ export function horizonMaterial() {
         glass=mix(glass,vec3(.39,.26,.15),smoothstep(.96,1.,seed)*.58);
         diffuseColor.rgb=mix(diffuseColor.rgb,glass,pane.x*pane.y);
         diffuseColor.rgb*=.73+.27*smoothstep(-.2,2.4,vBay.y);
+        // As the panes approach a pixel, integrate their mean radiance
+        // so that tiny windows in the skyline never flash while driving.
+        if(night + dusk > .001){
+          vec3 centre=vOrigin+vPitch*(cell.xyx+.5);
+          float blur=smoothstep(.16,.59,max(aa.x,aa.y));
+          lamps=mix(roomLight(centre,tower),vec3(.21,.105,.052)*max(night,.6*dusk),blur);
+          lamps*=pane.x*pane.y*.59;
+        }
       }
+      diffuseColor.rgb*=mix(vec3(1.),vec3(.088,.127,.194),night);
+      diffuseColor.rgb+=lamps;
       `,
       );
   };
@@ -45,16 +70,55 @@ export function horizonMaterial() {
 // skyline and close detail, change its indices only. Two coincident
 // surfaces would cause depth fighting, especially at longer sightlines.
 function build(tiles: Tile[], material: T.Material) {
-  const positions: number[] = [],
-    colors: number[] = [],
-    bays: number[] = [],
-    indices: number[] = [];
+  // Allocate the final typed buffers directly. A survey point contributes
+  // at most four wall vertices and one roof vertex. Signed bay height
+  // distinguishes office glazing from masonry without a separate field.
+  let points = 0;
+  for (const tile of tiles) for (const lot of tile.lots) points += lot.path.length;
+  const positions = new Float32Array(points * 15);
+  const colors = new Uint8Array(points * 15);
+  const bays = new Float32Array(points * 15);
+  const pitch = new Float32Array(points * 10);
+  const indices = points * 5 < 65535 ? new Uint16Array(points * 9) : new Uint32Array(points * 9);
   const tint = new T.Color();
+  let vertices = 0,
+    count = 0;
+  const ring: number[] = [];
+  function vertex(
+    x: number,
+    y: number,
+    z: number,
+    u: number,
+    v: number,
+    rise: number,
+    dx: number,
+    dz: number,
+  ) {
+    const p = vertices * 3;
+    positions[p] = x;
+    positions[p + 1] = y;
+    positions[p + 2] = z;
+    colors[p] = Math.round(tint.r * 255);
+    colors[p + 1] = Math.round(tint.g * 255);
+    colors[p + 2] = Math.round(tint.b * 255);
+    bays[p] = u;
+    bays[p + 1] = v;
+    bays[p + 2] = rise;
+    pitch[vertices * 2] = dx;
+    pitch[vertices * 2 + 1] = dz;
+    vertices++;
+  }
   const ranges = tiles.map((tile) => {
-    const start = indices.length;
+    const start = count;
     for (const { path, top, tower, clay, grade } of tile.lots) {
       const { floor, bottom } = grade!;
       const height = top + floor;
+      const levels = Math.max(1, Math.round((top - 4.42) / 3.32));
+      const rise = tower ? 3.3 : Math.max(2.8, (top - 4.42) / levels);
+      const origin = tower ? 0.5 : 4.18 - rise;
+      const courses = (top - origin) / rise;
+      const base = (bottom - floor - origin) / rise;
+      const style = tower ? -rise : rise;
       for (let i = 0; i < path.length; i++) {
         const a = path[i],
           b = path[(i + 1) % path.length];
@@ -62,38 +126,45 @@ function build(tiles: Tile[], material: T.Material) {
           dz = b[1] - a[1];
         const span = Math.hypot(dx, dz);
         if (span < 0.001) continue;
-        const n = positions.length / 3;
+        const n = vertices;
         const columns = Math.max(1, Math.round(span / (tower ? 1.73 : 2.87)));
-        const courses = Math.max(1, Math.round(top / 3.32));
-        const base = ((bottom - floor) * courses) / top;
-        const style = tower ? 2 : 1;
+        const sx = dx / columns,
+          sz = dz / columns;
         const exposure = Math.max(0, (-0.3 * dz - 0.95 * dx) / span);
         tint.setHex(clay).multiplyScalar((0.62 + exposure * 0.68) * (tower ? 0.66 : 0.91));
-        positions.push(a[0], bottom, a[1], b[0], bottom, b[1], b[0], height, b[1], a[0], height, a[1]);
-        bays.push(0, base, style, columns, base, style, columns, courses, style, 0, courses, style);
-        for (let k = 0; k < 4; k++) colors.push(tint.r, tint.g, tint.b);
-        indices.push(n, n + 1, n + 2, n, n + 2, n + 3);
+        vertex(a[0], bottom, a[1], 0, base, style, sx, sz);
+        vertex(b[0], bottom, b[1], columns, base, style, sx, sz);
+        vertex(b[0], height, b[1], columns, courses, style, sx, sz);
+        vertex(a[0], height, a[1], 0, courses, style, sx, sz);
+        indices[count++] = n;
+        indices[count++] = n + 1;
+        indices[count++] = n + 2;
+        indices[count++] = n;
+        indices[count++] = n + 2;
+        indices[count++] = n + 3;
       }
-      // Low roofs are visible when looking down a hill. Always close the
-      // polygon, including the notches in the survey's irregular outlines.
-      const n = positions.length / 3;
-      const ring = path.map(([x, z]) => new T.Vector2(x, z));
+      // Keep the irregular roof outline. Reuse a flat coordinate buffer
+      // rather than allocating vectors and separate arrays for every triangle.
+      const n = vertices;
+      ring.length = 0;
+      tint.setRGB(0.19, 0.176, 0.157);
       for (const [x, z] of path) {
-        positions.push(x, height, z);
-        colors.push(0.19, 0.176, 0.157);
-        bays.push(0, 0, 0);
+        ring.push(x, z);
+        vertex(x, height, z, 0, 0, 0, 0, 0);
       }
-      for (const [a, b, c] of T.ShapeUtils.triangulateShape(ring, [])) indices.push(n + c, n + b, n + a);
+      const roof = Earcut.triangulate(ring, []);
+      for (let i = roof.length - 1; i >= 0; i--) indices[count++] = n + roof[i];
     }
-    return { tile, start, end: indices.length, hidden: false };
+    return { tile, start, end: count, hidden: false };
   });
   const geo = new T.BufferGeometry();
-  geo.setAttribute('position', new T.Float32BufferAttribute(positions, 3));
-  geo.setAttribute('color', new T.Float32BufferAttribute(colors, 3));
-  geo.setAttribute('bay', new T.Float32BufferAttribute(bays, 3));
-  geo.setIndex(indices);
-  const index = geo.getIndex()!;
-  const source = index.array.slice();
+  geo.setAttribute('position', new T.BufferAttribute(positions.subarray(0, vertices * 3), 3));
+  geo.setAttribute('color', new T.BufferAttribute(colors.subarray(0, vertices * 3), 3, true));
+  geo.setAttribute('bay', new T.BufferAttribute(bays.subarray(0, vertices * 3), 3));
+  geo.setAttribute('pitch', new T.BufferAttribute(pitch.subarray(0, vertices * 2), 2));
+  const source = indices.subarray(0, count);
+  const index = new T.BufferAttribute(source.slice(), 1).setUsage(T.DynamicDrawUsage);
+  geo.setIndex(index);
   const mesh = new T.Mesh(geo, material);
   mesh.name = 'Distant façades and rooftops';
   const update = (near: Set<Tile>) => {
