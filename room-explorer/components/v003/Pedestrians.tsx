@@ -393,6 +393,13 @@ function animate(
       cos = Math.cos(yaw),
       scale = a.scale;
     const elevation = ground?.(x, z) ?? 0;
+    // Each foot samples its own support on hills. The existing flat maps
+    // keep a constant sidewalk height and use zero for these corrections.
+    const pavement = (u: number, v: number) =>
+      ground
+        ? (ground(x + scale * (u * cos + v * sin), z + scale * (v * cos - u * sin)) - elevation) / scale
+        : 0;
+    const grade = T.MathUtils.clamp(pavement(0, 0.5) - pavement(0, -0.5), -0.24, 0.24);
     const stride = (1.24 + 0.083 * Math.cos(i)) * scale;
     const phase = (time * a.path.speed) / stride + i * 0.39;
     const sway = 0.016 * Math.sin(TAU * phase),
@@ -409,6 +416,14 @@ function animate(
     const patch = (bone: T.Bone, w: number, d: number) => {
       shadow.makeScale(w, 1, d);
       shadow.premultiply(turn.makeRotationY(yaw));
+      if (ground) {
+        // Tilt each contact patch to the pavement underneath the shoe.
+        const { x, z } = bone.position;
+        shadow.elements[1] =
+          ground(x + (cos * w) / 2, z - (sin * w) / 2) - ground(x - (cos * w) / 2, z + (sin * w) / 2);
+        shadow.elements[9] =
+          ground(x + (sin * d) / 2, z + (cos * d) / 2) - ground(x - (sin * d) / 2, z - (cos * d) / 2);
+      }
       shadow.setPosition(
         bone.position.x,
         (ground?.(bone.position.x, bone.position.z) ?? 0) + 0.148 + (shadowIndex % 3) * 0.001,
@@ -427,14 +442,14 @@ function animate(
       const swing = Math.max(0, 2 * t - 1);
       const rise = 0.088 * Math.sin(Math.PI * swing);
       const v = (stride / scale) * (t < 0.5 ? 0.25 - t : -0.25 * Math.cos(Math.PI * swing));
-      const low = 0.084 + rise,
+      const u = s * 0.09;
+      const low = 0.084 + rise + pavement(u, v),
         dy = hip - low;
       const roll = Math.asin(-sway / 0.852);
       const length = 0.426 * Math.cos(roll);
       const bend = Math.acos(Math.min(1, Math.hypot(dy, v) / (2 * length)));
       const rot = Math.atan2(v, dy);
       const thighAngle = rot + bend;
-      const u = s * 0.09;
       place(thigh, u + sway, hip, 0, -thighAngle, 0, roll);
       place(
         shin,
@@ -445,9 +460,11 @@ function animate(
         0,
         roll,
       );
-      place(foot, u, low, v, rise * 1.3 - 0.09 * swing * (1 - swing));
+      place(foot, u, low, v, rise * 1.3 - 0.09 * swing * (1 - swing) - Math.atan(grade));
       patch(foot, 0.31, 0.46);
-      const angle = -(0.239 + 0.032 * Math.sin(i)) * Math.cos(TAU * t) - 0.076;
+      const swingAngle = Math.cos(TAU * t);
+      const elbow = ground ? 0.29 + 0.075 * Math.sin(i * 3.2) - 0.12 * swingAngle : 0.208;
+      const angle = -(0.239 + 0.032 * Math.sin(i)) * swingAngle - (ground ? 0.15 : 0.076);
       const q = s * (a.w + 0.018) + sway;
       const armY = hip + 0.489,
         armZ = 0.021 - s * a.w * twist;
@@ -457,7 +474,7 @@ function animate(
         q + s * 0.026,
         armY - 0.309 * Math.cos(angle),
         armZ + 0.309 * Math.sin(angle),
-        -angle - 0.208,
+        -angle - elbow,
       );
     }
   }
