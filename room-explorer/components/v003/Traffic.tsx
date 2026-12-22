@@ -8,6 +8,7 @@ import { type TrafficCar, vehicle } from '../../lib/v002/traffic';
 import { build, wheelGeometry, type Style } from './vehicles/model';
 import { paintMaterial, pi, sides } from './vehicles/panels';
 import Signals from './vehicles/Signals';
+import { trafficLenses } from '../v006/vehicle/lights';
 
 const palette = [
   0x363c46, 0xd9d7cc, 0xebad33, 0x32485d, 0xe2dfd1, 0x753134, 0x21252b, 0xa7a7a4, 0x435555, 0xedece6,
@@ -57,10 +58,12 @@ function plate() {
   );
   return mesh;
 }
-export function makeFleet(player = false) {
+export function makeFleet(player = false, boston = false) {
   const root = new T.Group();
   const paint = paintMaterial();
   const capacity = player ? 1 : 224;
+  const lenses = boston ? trafficLenses(capacity) : null;
+  if (lenses) root.add(lenses.mesh);
   function batch(shape: T.BufferGeometry, mat: T.Material, count = capacity) {
     const mesh = new T.InstancedMesh(shape, mat, count);
     mesh.instanceMatrix.setUsage(T.DynamicDrawUsage);
@@ -113,6 +116,7 @@ export function makeFleet(player = false) {
     speed = 0;
   function draw(style: Style, far: boolean, colour: T.Color, progress: number, stopping: boolean) {
     const { shell, lamps, model } = batches.get(far ? style + '-far' : style)!;
+    lenses?.draw(mx, model, stopping);
     shell.setColorAt(shell.count, colour);
     shell.setMatrixAt(shell.count++, mx);
     if (stopping) lamps.setMatrixAt(lamps.count++, mx);
@@ -137,9 +141,18 @@ export function makeFleet(player = false) {
     for (const m of meshes) m.count = 0;
   }
   function finish() {
+    lenses?.upload();
     for (const m of meshes) {
       m.visible = m.count > 0;
       if (!m.visible) continue;
+      // The largest pool has room for 896 wheels. Only upload the occupied
+      // prefix of each batch, even if a camera turn changed which cars appear.
+      m.instanceMatrix.clearUpdateRanges();
+      m.instanceMatrix.addUpdateRange(0, m.count * 16);
+      if (m.instanceColor) {
+        m.instanceColor.clearUpdateRanges();
+        m.instanceColor.addUpdateRange(0, m.count * 3);
+      }
       m.instanceMatrix.needsUpdate = true;
       if (m.instanceColor) m.instanceColor.needsUpdate = true;
     }
@@ -197,6 +210,7 @@ export function makeFleet(player = false) {
       m.geometry.dispose();
       m.dispose();
     }
+    lenses?.mesh.material.dispose();
     paint.dispose();
     contact.material.dispose();
     simple.material.dispose();

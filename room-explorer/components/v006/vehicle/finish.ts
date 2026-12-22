@@ -1,4 +1,5 @@
 import * as T from 'three';
+import { atmosphere } from '../../../lib/v006/atmosphere';
 
 // The three uniform channels carry brake intensity, reverse intensity
 // and the phase of the nearby street reflections. Small fluctuations at
@@ -27,6 +28,9 @@ export function lacquer(probe: T.Texture, effects: T.Vector3) {
   mat.onBeforeCompile = (s) => {
     s.uniforms.street = { value: probe };
     s.uniforms.effects = { value: effects };
+    s.uniforms.night = atmosphere.night;
+    s.uniforms.wet = atmosphere.wet;
+    s.uniforms.snow = atmosphere.snow;
     const header = 'varying vec3 finishID, localPoint;\n';
     s.vertexShader =
       header +
@@ -37,7 +41,7 @@ export function lacquer(probe: T.Texture, effects: T.Vector3) {
       );
     s.fragmentShader =
       header +
-      'uniform sampler2D street; uniform vec3 effects;\n' +
+      'uniform sampler2D street; uniform vec3 effects; uniform float night, wet, snow;\n' +
       s.fragmentShader
         .replace(
           '#include <color_fragment>',
@@ -52,20 +56,22 @@ export function lacquer(probe: T.Texture, effects: T.Vector3) {
         )
         .replace(
           '#include <roughnessmap_fragment>',
-          'float roughnessFactor=paint ? .295 : max(.18,finishID.x);',
+          'float roughnessFactor=paint ? .295-.085*wet : max(.18,finishID.x);',
         )
         .replace('#include <metalnessmap_fragment>', 'float metalnessFactor=paint ? .48 : finishID.y;')
         .replace(
           '#include <lights_physical_fragment>',
           `
         #include <lights_physical_fragment>
-        material.clearcoat=paint ? .88 : (glazing ? .39 : .0);`,
+        material.clearcoat=paint ? .88+.12*wet : (glazing ? .39 : .0);`,
         )
         .replace(
           '#include <emissivemap_fragment>',
           `
         totalEmissiveRadiance=diffuseColor.rgb*max(0.,finishID.z);
-        if(finishID.z>1.9) {
+        if(finishID.z>1.5 && finishID.z<1.9) {
+          totalEmissiveRadiance*=1.+night*2.8+wet;
+        } else if(finishID.z>1.9) {
           if(finishID.z<2.5) {
             totalEmissiveRadiance=vec3(1.63,.025,.012)*(1.+.35*effects.x);
           } else if(finishID.z<3.5) {
@@ -90,6 +96,12 @@ export function lacquer(probe: T.Texture, effects: T.Vector3) {
           vec3 lookup=normalize(ray+vec3(.23*movement.x,.12*movement.y,.18*movement.y));
           vec3 panorama=texture2D(street,equirectUv(lookup)).rgb;
           panorama=panorama/(1.+.74*panorama);
+          panorama*=mix(vec3(1.),vec3(.18,.265,.425),night);
+          // Long highlights follow the clear coat as the car passes lit
+          // shop windows. Keep them on the same parallax cycle as the glass.
+          float band=sin(6.*effects.z+lookup.x*9.+lookup.y*2.);
+          float strip=smoothstep(.85,1.,band)*smoothstep(.29,.75,abs(lookup.x));
+          panorama+=night*strip*vec3(.31,.17,.071);
           float rim=pow(1.-clamp(dot(eye,normal),0.,1.),3.);
           float brightest=max(outgoingLight.r,max(outgoingLight.g,outgoingLight.b));
           if(paint){
@@ -114,6 +126,34 @@ export function lacquer(probe: T.Texture, effects: T.Vector3) {
               reflection*=.62;
             }
             outgoingLight+=reflection;
+          }
+          // Raindrops stay attached to the glass and paint as the vehicle
+          // rotates. Fade the smallest glints when the car is far away.
+          if(wet>.1 && localPoint.y>.98) {
+            vec2 drop=vec2(localPoint.x,localPoint.z-.85*localPoint.y)*25.;
+            vec2 grid=floor(drop);
+            vec3 h=fract(grid.xyx*vec3(.1031,.103,.0973));
+            h+=dot(h,h.yzx+33.33);
+            vec2 seed=fract((h.xx+h.yz)*h.zy);
+            vec2 r=fract(drop)-(.19+.62*seed);
+            float fleck=(1.-smoothstep(.0,.05,dot(r,r)))*smoothstep(.12,.73,fract(seed.x+seed.y));
+            float fade=1.-smoothstep(5.,15.,length(vViewPosition));
+            outgoingLight+=vec3(.055,.07,.092)*wet*fleck*fade;
+          }
+          if(paint && snow>.01) {
+            float coat=smoothstep(1.23,1.4,localPoint.y) * snow;
+            outgoingLight=mix(outgoingLight, vec3(.44,.49,.57)*(1.-.88*night),coat*.64);
+          }
+        }
+        if(night>.001 && localPoint.z>1.84) {
+          // Spill from the light bar reaches the adjacent paint and badge.
+          float side=abs(localPoint.x);
+          float delta=localPoint.y-.81-.085*side*side*side;
+          float lens=exp2(-delta*delta*142.)*(1.-smoothstep(.88,.95,side));
+          outgoingLight+=vec3(.16,.002,.001)*night*lens*(1.+effects.x*2.1);
+          if(finishID.z<-.5){
+            float edge=1.-smoothstep(.02,.3,abs(localPoint.y-.58));
+            outgoingLight+=vec3(.032,.002,.004)*night*edge;
           }
         }
         #include <opaque_fragment>`,

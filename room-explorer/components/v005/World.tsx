@@ -94,7 +94,7 @@ function Rig({ j, homes, room, controls, pin, report, paused }: Props) {
     panorama = useRef<T.Group>(null),
     outside = useRef<T.Group>(null);
   const target = useMemo(() => new T.Object3D(), []);
-  const motion = useMemo(() => ({ steering: 0, speed: 0, braking: false }), []);
+  const motion = useMemo(() => ({ steering: 0, speed: 0, braking: false, active: false }), []);
   const sun = useMemo(
     () =>
       isCity(j.campus)
@@ -238,6 +238,7 @@ function Rig({ j, homes, room, controls, pin, report, paused }: Props) {
           Math.atan((fr + rr - fl - rl) / 3.24),
           'YXZ',
         );
+        motion.active = j.driving;
         motion.speed = j.driving ? j.speed : 0;
         motion.steering = j.steer;
         motion.braking =

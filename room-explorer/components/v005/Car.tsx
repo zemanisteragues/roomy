@@ -18,11 +18,14 @@ import {
   steps,
   type V,
 } from '../v003/vehicles/panels';
+import { projectLights } from '../v006/vehicle/lights';
+import { suspension, wheelAngle, wheelTravel } from '../v006/vehicle/ride';
+import { atmosphere } from '../../lib/v006/atmosphere';
 import { grandTourer, alloy } from '../v006/vehicle/body';
 import { lacquer, updateFinish } from '../v006/vehicle/finish';
 import type { Height } from '../../lib/v006/terrain';
 
-type Motion = { speed: number; steering: number; braking?: boolean };
+type Motion = { speed: number; steering: number; braking?: boolean; active?: boolean };
 
 // The shared shell marks paint, glass and accessories in its finish
 // attribute. A separate clear coat lets the ruby base keep its colour
@@ -238,8 +241,13 @@ function coupe(probe: T.Texture, boston: boolean, ground?: Height) {
     new T.PlaneGeometry(boston ? 0.39 : 0.37, boston ? 0.199 : 0.184),
     new T.MeshStandardMaterial({ map: plate(boston), roughness: 0.39, emissive: boston ? 0x121418 : 0 }),
   );
-  if (boston) tag.position.set(0, 0.489, 2.214);
-  else tag.position.set(0, 0.444, l + 0.103);
+  if (boston) {
+    tag.position.set(0, 0.489, 2.214);
+    // Backlight the printed plate while preserving the lettering.
+    tag.material.emissiveMap = tag.material.map;
+    tag.material.emissive.set(0xffefe0);
+    tag.material.emissiveIntensity = 0;
+  } else tag.position.set(0, 0.444, l + 0.103);
   const contact = contactShadow(w, l * (boston ? 1.19 : 1), boston ? track : 0.81, boston ? axle : 1.28);
   contact.position.y = 0.018;
   const wheels = new T.InstancedMesh(boston ? alloy() : wheelGeometry(), paintMaterial(), 4);
@@ -247,7 +255,8 @@ function coupe(probe: T.Texture, boston: boolean, ground?: Height) {
   wheels.receiveShadow = true;
   wheels.castShadow = boston;
   root.name = boston ? 'Boston GT' : 'Coupe';
-  root.add(contact, body, tag, wheels);
+  root.add(contact, body, wheels);
+  (boston ? body : root).add(tag);
   if (brake) root.add(brake);
   const shadow = contact.geometry.attributes.position as T.BufferAttribute;
   const world = new T.Vector3();
@@ -266,12 +275,19 @@ function coupe(probe: T.Texture, boston: boolean, ground?: Height) {
   const q = new T.Quaternion(),
     pos = new T.Vector3(),
     scale = new T.Vector3().setScalar(radius);
+  const springs = boston ? suspension(axle, track) : null;
   let roll = 0,
+    differential = 0,
+    lastSteer = NaN,
     lastSpeed = 0;
-  function update({ speed, steering, braking }: Motion, dt: number) {
+  function update({ speed, steering, braking, active }: Motion, dt: number) {
     if (brake) brake.visible = Math.abs(speed) < 0.03 || Math.abs(speed) < Math.abs(lastSpeed) - 0.003;
     let metres = speed * dt;
-    if (boston && !root.parent?.visible) return;
+    if (boston && !root.parent?.visible) {
+      projectLights(null, effects);
+      lastSteer = NaN;
+      return;
+    }
     if (boston || ground) root.updateWorldMatrix(true, false);
     const changed = !previous.equals(root.matrixWorld);
     if (boston) {
@@ -280,8 +296,17 @@ function coupe(probe: T.Texture, boston: boolean, ground?: Height) {
       const p = root.matrixWorld.elements,
         q = previous.elements;
       const travel = (q[12] - p[12]) * p[8] + (q[13] - p[13]) * p[9] + (q[14] - p[14]) * p[10];
-      metres = speed && Math.abs(travel) < 3 ? travel : 0;
+      const reset =
+        !Number.isFinite(lastSteer) || Math.hypot(q[12] - p[12], q[13] - p[13], q[14] - p[14]) > 3;
+      metres = speed && !reset ? travel : 0;
+      if (metres) {
+        const turn = Math.atan2(p[8] * q[10] - p[10] * q[8], p[10] * q[10] + p[8] * q[8]);
+        differential = (differential - (turn * track) / radius) % (2 * pi);
+      }
+      tag.material.emissiveIntensity = 0.008 + 0.265 * atmosphere.night.value;
+      if (reset || changed || speed === 0) springs!.update(body, speed, steering, dt, reset);
       updateFinish(effects, !!braking, speed, metres, dt);
+      projectLights(active ? root.matrixWorld : null, effects);
     }
     if (ground && root.parent?.visible && changed) {
       up.set(0, 1, 0).transformDirection(root.matrixWorld);
@@ -291,19 +316,26 @@ function coupe(probe: T.Texture, boston: boolean, ground?: Height) {
       }
       shadow.needsUpdate = true;
     }
+    if (boston && !changed && lastSteer === steering) return;
     if (changed) previous.copy(root.matrixWorld);
+    lastSteer = steering;
     lastSpeed = speed;
     roll = (roll - metres / radius) % (2 * pi);
     let i = 0;
     for (const s of sides)
       for (const axis of sides) {
-        pos.set(s * track, radius, axis * axle);
-        q.setFromEuler(rot.set(roll * s, (s < 0 ? pi : 0) + (axis < 0 ? steering : 0), 0));
+        const x = s * track,
+          z = axis * axle;
+        const travel = ground ? wheelTravel(root.matrixWorld, x, z, ground) : 0;
+        pos.set(x, radius + travel, z);
+        const turn = boston ? wheelAngle(steering, x, 2 * axle) : steering;
+        q.setFromEuler(rot.set(roll * s + differential, (s < 0 ? pi : 0) + (axis < 0 ? turn : 0), 0));
         wheels.setMatrixAt(i++, matrix.compose(pos, q, scale));
       }
     wheels.instanceMatrix.needsUpdate = true;
   }
   function dispose() {
+    if (boston) projectLights(null, effects);
     wheels.dispose();
     tag.material.map?.dispose();
     for (const m of [wheels, body, contact, brake, tag]) {

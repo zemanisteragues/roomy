@@ -389,5 +389,15 @@ export function build(style: Style, far = false) {
   }
   // A high stop light under the rear glass.
   if (!van) stop.box(red, [0, roof - 0.111, topBack * l + 0.196], [0.444, 0.021, 0.024]);
-  return { shell: p.merge(), brake: stop.merge(), track, axle, radius, l, w };
+  return {
+    shell: p.merge(),
+    brake: stop.merge(),
+    track,
+    axle,
+    radius,
+    l,
+    w,
+    headY: hood - 0.069,
+    tailY: beltY(l) - 0.15,
+  };
 }
