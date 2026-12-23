@@ -1,11 +1,13 @@
 'use client';
 
 import { useFrame, useLoader } from '@react-three/fiber';
-import { useEffect, useMemo } from 'react';
+import { useEffect, useMemo, type RefObject } from 'react';
 import * as T from 'three';
 import { GLTFLoader, type GLTF } from 'three/addons/loaders/GLTFLoader.js';
 import { clone } from 'three/addons/utils/SkeletonUtils.js';
 import { footing, legs } from '../v006/walker/footing';
+import { posture } from '../v007/posture';
+import { currentSeat } from '../../lib/v007/bench';
 import { outfit } from '../v006/walker/outfit';
 import type { Journey } from '../../lib/v005/journey';
 
@@ -78,6 +80,8 @@ export function makeWalker(source: GLTF, urban: boolean) {
   const leftElbow = actor.getObjectByName('LeftForeArm')!,
     rightElbow = actor.getObjectByName('RightForeArm')!;
   const stance = urban ? legs(actor) : null;
+  const sit = posture();
+  let wasSeated = false;
   const bones = stance ? [spine, head, left, right, leftElbow, rightElbow, ...stance.joints] : [spine, head];
   const poses = bones.map((b) => b.quaternion.clone());
 
@@ -86,7 +90,14 @@ export function makeWalker(source: GLTF, urban: boolean) {
     move = 0,
     sprint = 0,
     twist = 0;
-  function update(j: Journey) {
+  function update(j: Journey, opacity = 1) {
+    if (mesh.material.opacity !== opacity) {
+      if (mesh.material.transparent !== opacity < 1) {
+        mesh.material.transparent = opacity < 1;
+        mesh.material.needsUpdate = true;
+      }
+      mesh.material.opacity = shadow.material.opacity = opacity;
+    }
     root.visible = j.mode === 'walk';
     if (!root.visible || !root.parent?.visible) {
       time = NaN;
@@ -99,11 +110,13 @@ export function makeWalker(source: GLTF, urban: boolean) {
     const dx = x - root.position.x,
       dz = z - root.position.z;
     const distance = Math.hypot(dx, dz);
-    const reset = !Number.isFinite(elapsed) || elapsed < 0 || distance > 4;
+    const bench = currentSeat(j);
+    const reset = !!bench || wasSeated || !Number.isFinite(elapsed) || elapsed < 0 || distance > 4;
+    wasSeated = !!bench;
     if (!reset && !elapsed && !distance) return;
     time = now;
     const dt = reset ? 0 : Math.min(0.25, elapsed);
-    const forward = Math.PI - j.yaw;
+    const forward = bench?.yaw ?? Math.PI - j.yaw;
     if (reset) {
       root.rotation.y = forward;
       phase = move = sprint = twist = 0;
@@ -143,6 +156,18 @@ export function makeWalker(source: GLTF, urban: boolean) {
     const c = Math.cos(root.rotation.y),
       s = Math.sin(root.rotation.y);
     if (feet && stance) {
+      if (bench) {
+        actor.position.z = 0.097;
+        sit(j, root, actor, stance.joints);
+        spine.rotateX(0.12);
+        head.rotateY(0.3 * clamp(shortest(Math.PI - j.yaw - forward), -0.9, 0.9));
+        left.rotateX(0.33);
+        right.rotateX(0.33);
+        leftElbow.rotateX(0.86);
+        rightElbow.rotateX(0.86);
+        feet.update(j, root, actor, 0);
+        return;
+      }
       stance.plant(j, root);
       spine.rotateX(0.08 * move + 0.05 * sprint);
       spine.rotateZ(0.028 * (1 - move) * Math.sin(now * 1.45));
@@ -177,11 +202,11 @@ export function makeWalker(source: GLTF, urban: boolean) {
   return { root, update, dispose };
 }
 
-export default function Walker({ j }: { j: Journey }) {
+export default function Walker({ j, opacity }: { j: Journey; opacity: RefObject<number> }) {
   const gltf = useLoader(GLTFLoader, '/v005/walker/explorer.glb');
   const urban = !!j.campus?.ground;
   const walker = useMemo(() => makeWalker(gltf, urban), [gltf, urban]);
   useEffect(() => walker.dispose, [walker]);
-  useFrame(() => walker.update(j));
+  useFrame(() => walker.update(j, opacity.current));
   return <primitive object={walker.root} />;
 }

@@ -1,8 +1,13 @@
 'use client';
-import { useEffect, useMemo, type RefObject } from 'react';
+import { useLayoutEffect, useMemo, type RefObject } from 'react';
 import { useFrame, useLoader, useThree } from '@react-three/fiber';
 import * as T from 'three';
 import type { Journey } from '../../lib/v005/journey';
+import { driveSampling, preferences, profiles, qualityScale } from '../../lib/v007/preferences';
+import { isCity } from '../../lib/v006/isCity';
+import { framePacing } from '../../lib/v008/runtime';
+import { edgeResolve } from '../v008/resolve';
+import { optics } from '../v007/optics';
 import { frameBudget } from '../../lib/v006/quality';
 import { atmosphere } from '../../lib/v006/atmosphere';
 import { HDRLoader } from 'three/addons/loaders/HDRLoader.js';
@@ -23,6 +28,8 @@ uniform sampler2D depthMap;
 uniform vec2 lens;
 uniform vec2 clipRange;
 varying vec2 uv0;
+${optics}
+${edgeResolve}
 vec3 eye(vec2 p) {
   float z=texture2D(depthMap,p).x;
   float d=clipRange.x/(1.-z*clipRange.y);
@@ -62,7 +69,27 @@ void main() {
   vec3 n=normalize(cross(dx,dy));
   float shadow=1.;
   if(p.z> -54.)shadow=mix(occlusion(p,n),1.,smoothstep(24.,54.,-p.z));
-  vec3 linear=texture2D(sceneMap,uv0).rgb;
+  vec4 source=texture2D(sceneMap,uv0);
+  vec3 linear=source.rgb;
+  #ifdef ROAM8
+    linear=resolveDetail(linear);
+  #elif defined(FINE_DETAIL)
+    // Preserve subpixel detail on downsampling. Bound local contrast so
+    // bright lamps cannot put dark fringes on nearby glass and foliage.
+    vec2 d = texel * .92;
+    vec3 around = .25 * (texture2D(sceneMap,uv0+vec2(d.x,0.)).rgb
+                      + texture2D(sceneMap,uv0-vec2(d.x,0.)).rgb
+                      + texture2D(sceneMap,uv0+vec2(0.,d.y)).rgb
+                      + texture2D(sceneMap,uv0-vec2(0.,d.y)).rgb);
+    vec3 limit = (linear+.012)*.095;
+    linear += clamp((linear-around)*.23,-limit,limit);
+  #endif
+  #ifdef FINE_DETAIL
+    if(streetView>.5) linear=wetReflection(linear,p,n,source.a);
+    // Bring out contact shadows under eaves, tyres and furniture without
+    // crushing the brighter, sunlit surfaces.
+    if(streetView>.5 || inRoom) shadow*=mix(shadow,1.,.52);
+  #endif
   // Downweight saturated indirect light. A small highlight diffusion
   // softens pinpoints on glass without blurring masonry or fine foliage.
   vec3 rgb=max(linear*shadow,vec3(0.));
@@ -89,7 +116,15 @@ void main() {
     float clear=(1.-night)*(1.-cloud);
     rgb=mix(rgb,haze,air*.09*clear);
     rgb+=vec3(1.,.72,.41)*air*clear*(.155*pow(mu,7.)+.75*pow(mu,68.));
-    rgb+=bloom*.046*night;
+    #ifdef FINE_DETAIL
+      rgb+=airLight(p,mu);
+      // Warm evening bounce outdoors, with a softer blue shadow floor.
+      float shift=dusk*(1.-night)*(1.-cloud);
+      rgb*=mix(vec3(.97,1.,1.03),vec3(1.09,.975,.89),shift);
+      rgb+=bloom*.059*night;
+    #else
+      rgb+=bloom*.046*night;
+    #endif
     #else
     float l=dot(rgb,vec3(.2126,.7152,.0722));
     // Split the cool fill from the low afternoon sunlight.
@@ -100,28 +135,58 @@ void main() {
     #endif
   }
   gl_FragColor=vec4(rgb,1.);
-  #include <tonemapping_fragment>
+  #if defined(FINE_DETAIL) && defined(TONE_MAPPING)
+    if(streetView>.5 || inRoom){
+      // Blend the neutral response with a photographic shoulder. Keep
+      // saturated brake lights and soften the transition into bright sky.
+      float dark=streetView*night;
+      vec3 agx=AgXToneMapping(rgb*(1.12+.38*dark));
+      vec3 neutral=NeutralToneMapping(rgb*(1.+.31*dark));
+      gl_FragColor.rgb=mix(neutral,agx,inRoom?.29:mix(.31,.43,dark));
+    } else {
+      #include <tonemapping_fragment>
+    }
+  #else
+    #include <tonemapping_fragment>
+  #endif
   #include <colorspace_fragment>
   float grain=fract(52.9829189*fract(dot(gl_FragCoord.xy,vec2(.06711056,.00583715))))-.5;
   vec3 color=gl_FragColor.rgb;
-  color=mix(color, color*color*(3.-2.*color), .13*streetView);
-  gl_FragColor.rgb=color*.96+.024+grain*.009;
+  #ifdef FINE_DETAIL
+    float contrast=inRoom?.12:streetView*mix(.225,.13,night);
+  #else
+    float contrast=.13*streetView;
+  #endif
+  color=mix(color, color*color*(3.-2.*color), contrast);
+  #ifdef ROAM8
+    gl_FragColor.rgb=color*.978+.012+grain*.004;
+  #else
+    gl_FragColor.rgb=color*.96+.024+grain*.009;
+  #endif
 }`;
+
+const sampling8 = { Low: { ao: 3, glow: 2 }, Medium: { ao: 6, glow: 4 }, High: { ao: 12, glow: 8 } };
 
 export default function Daylight({
   j,
   holdFrame,
   sun,
+  paused,
 }: {
   sun: T.Light | null;
   j: Journey;
   holdFrame: RefObject<boolean>;
+  paused: RefObject<boolean>;
 }) {
   const gl = useThree((s) => s.gl),
     scene = useThree((s) => s.scene);
   const sky = useLoader(HDRLoader, '/v003/sky.hdr');
   const street = useLoader(HDRLoader, '/v003/reflections.hdr');
   const boston = !!j.campus?.ground;
+  const modern = isCity(j.campus) && !!j.campus.v007;
+  const engine = isCity(j.campus) ? j.campus.runtime : undefined;
+  const pacing = useMemo(framePacing, [engine]);
+  const coarse = useMemo(() => window.matchMedia('(pointer: coarse)').matches, []);
   const { buffer, quad, shader } = useMemo(() => {
     const buffer = new T.WebGLRenderTarget(1, 1, {
       type: gl.extensions.has('EXT_color_buffer_float') ? T.HalfFloatType : T.UnsignedByteType,
@@ -131,9 +196,15 @@ export default function Daylight({
     const shader = new T.ShaderMaterial({
       depthTest: false,
       depthWrite: false,
-      defines: boston ? { BOSTON: 1, AO_SAMPLES: 8, GLOW_SAMPLES: 6 } : { AO_SAMPLES: 12, GLOW_SAMPLES: 8 },
+      defines: engine
+        ? { ROAM8: 1, BOSTON: 1, AO_SAMPLES: 0, GLOW_SAMPLES: 0 }
+        : boston
+          ? { BOSTON: 1, AO_SAMPLES: 8, GLOW_SAMPLES: 6 }
+          : { AO_SAMPLES: 12, GLOW_SAMPLES: 8 },
       uniforms: {
         ...atmosphere,
+        toWorld: { value: new T.Matrix4() },
+        inRoom: { value: false },
         toSun: { value: new T.Vector3() },
         sceneMap: { value: buffer.texture },
         streetView: { value: 1 },
@@ -146,8 +217,8 @@ export default function Daylight({
       fragmentShader: resolve,
     });
     return { buffer, quad: new FullScreenQuad(shader), shader };
-  }, [gl, boston]);
-  useEffect(() => {
+  }, [gl, boston, engine]);
+  useLayoutEffect(() => {
     sky.mapping = street.mapping = T.EquirectangularReflectionMapping;
     scene.background = sky;
     scene.backgroundIntensity = 1.24;
@@ -163,23 +234,62 @@ export default function Daylight({
       quad.dispose();
     };
   }, [gl, scene, sky, street, buffer, quad, shader]);
-  const budget = useMemo(() => frameBudget(window.matchMedia('(pointer: coarse)').matches), []);
+  const budget = useMemo(() => frameBudget(coarse), [coarse]);
+  const drive = useMemo(driveSampling, []);
   useFrame(({ camera, size }, dt) => {
     const outdoor = j.driving || j.mode === 'walk';
     const ratio = gl.getPixelRatio();
-    const scale =
-      boston && outdoor
-        ? budget(dt, size.width * size.height * ratio * ratio, !holdFrame.current && !document.hidden)
+    const pixels = size.width * size.height * ratio * ratio;
+    const active = !holdFrame.current && !document.hidden;
+    const extra =
+      modern && !engine
+        ? drive(dt, preferences.quality === 'High' && j.driving, Math.abs(j.speed) > 1.5, active)
         : 1;
-    const dpr = ratio * scale,
-      w = Math.floor(size.width * dpr),
+    const scale =
+      boston && !engine && outdoor && (!modern || preferences.quality === 'Medium')
+        ? budget(dt, pixels, active)
+        : 1;
+    const dpr = engine
+      ? Math.min(
+          ratio * pacing(engine, preferences.quality, pixels, coarse, outdoor, active && !paused.current, dt),
+          gl.capabilities.maxTextureSize / Math.max(size.width, size.height),
+        )
+      : modern
+        ? Math.min(
+            ratio * Math.min(qualityScale(scale, pixels, coarse, !outdoor), 1.25 * extra),
+            gl.capabilities.maxTextureSize / Math.max(size.width, size.height),
+          )
+        : ratio * scale;
+    const w = Math.floor(size.width * dpr),
       h = Math.floor(size.height * dpr);
     if (!w || !h) return;
+    if (engine) {
+      engine.width = w;
+      engine.height = h;
+    }
     // Preserve the last complete colour and depth pair until the new
     // scene is ready. Drawing only the sky here produces a bright flash.
     if (holdFrame.current && buffer.width > 1) {
       quad.render(gl);
       return;
+    }
+    if (modern) {
+      const quality = preferences.quality;
+      const profile = engine ? sampling8[quality] : profiles[quality];
+      if (shader.defines.AO_SAMPLES !== profile.ao) {
+        shader.defines.AO_SAMPLES = profile.ao;
+        shader.defines.GLOW_SAMPLES = profile.glow;
+        if (quality === 'High') shader.defines.FINE_DETAIL = 1;
+        else delete shader.defines.FINE_DETAIL;
+        shader.needsUpdate = true;
+        const samples =
+          quality === 'Low' || (engine && quality === 'Medium') || gl.capabilities.maxSamples < 4 ? 0 : 4;
+        if (buffer.samples !== samples) {
+          // setSize normally releases the previous multisample attachments.
+          if (buffer.width === w && buffer.height === h) buffer.dispose();
+          buffer.samples = samples;
+        }
+      }
     }
     buffer.setSize(w, h);
     if (sun) {
@@ -189,6 +299,10 @@ export default function Daylight({
       shader.uniforms.toSun.value.copy(sun.position).transformDirection(camera.matrixWorldInverse);
     }
     shader.uniforms.streetView.value = outdoor ? 1 : 0;
+    if (modern) {
+      shader.uniforms.toWorld.value.copy(camera.matrixWorld);
+      shader.uniforms.inRoom.value = j.mode === 'room';
+    }
     shader.uniforms.texel.value.set(1 / w, 1 / h);
     const c = camera as T.PerspectiveCamera;
     shader.uniforms.lens.value.set(1 / c.projectionMatrix.elements[0], 1 / c.projectionMatrix.elements[5]);
