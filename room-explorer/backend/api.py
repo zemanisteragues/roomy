@@ -18,6 +18,8 @@ from PIL import Image, ImageOps, UnidentifiedImageError
 from .model import reconstruct
 from .v001.reconstruct import routes as rebuilt_routes
 from .v004 import routes as home_routes
+from .v007 import routes as suite_routes
+from .neighborhoods import router as neighborhood_routes
 
 app = FastAPI(title="Roam reconstruction")
 STORE = Path(os.environ.get("ROAM_UPLOAD_DIR", Path(__file__).parent / "uploads"))
@@ -81,6 +83,8 @@ def read_upload(file: UploadFile) -> bytes:
 
 
 app.include_router(rebuilt_routes(read_upload, decode))
+app.include_router(neighborhood_routes)
+app.include_router(suite_routes(read_upload, decode))
 app.include_router(home_routes(read_upload, decode))
 app.include_router(home_routes(read_upload, decode, "v005"))
 app.include_router(home_routes(read_upload, decode, "v006"))
