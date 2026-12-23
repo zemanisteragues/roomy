@@ -67,6 +67,7 @@ export function trafficClearance(
   dx: number,
   dz: number,
   reach: number,
+  separate?: (c: TrafficCar) => boolean,
 ) {
   let safe = reach;
   for (const c of cars) {
@@ -75,7 +76,7 @@ export function trafficClearance(
     const along = u * dx + v * dz;
     if (along <= 0 || along > reach + 4) continue;
     const across = Math.abs(u * dz - v * dx);
-    if (across > 4) continue;
+    if (across > 4 || separate?.(c)) continue;
     const s = Math.sin(c.yaw),
       h = Math.cos(c.yaw);
     const front = Math.abs(s * dx + h * dz),
@@ -94,6 +95,7 @@ export class ChaseCamera {
   constructor(
     private readonly obstruction?: Obstruction,
     private readonly traffic?: TrafficCar[],
+    private readonly separate?: (c: TrafficCar) => boolean,
   ) {}
   private yaw: number | null = null;
   private distance = 0;
@@ -102,19 +104,57 @@ export class ChaseCamera {
     this.yaw = null;
   }
 
-  follow(x: number, z: number, heading: number, portrait: boolean, dt: number) {
+  private free(x: number, z: number, angle: number, reach: number) {
+    const dx = -Math.sin(angle),
+      dz = Math.cos(angle);
+    const distance = this.traffic
+      ? Math.max(3.2, trafficClearance(this.traffic, x, z, dx, dz, reach, this.separate))
+      : reach;
+    return clearance(x, z, dx, dz, distance, false, this.obstruction);
+  }
+
+  follow(
+    x: number,
+    z: number,
+    heading: number,
+    portrait: boolean,
+    dt: number,
+    orbit?: number,
+    cinematic = false,
+  ) {
     const first = this.yaw === null;
     const previous = this.yaw ?? heading;
     const delta = Math.atan2(Math.sin(heading - previous), Math.cos(heading - previous));
     const turn = delta * (1 - Math.exp(-16 * dt));
     this.yaw = previous + Math.max(-4.5 * dt, Math.min(4.5 * dt, turn));
+    const reach = orbit ?? (portrait ? 7.7 : 6.8);
+    let clear = this.free(x, z, this.yaw, reach);
+    // Don't let an automatic orbit sweep through a lamp or tree and cut
+    // abruptly to a roof close-up after a collision. Check the last angle
+    // from the new position as well, since the car may still be sliding.
+    if (cinematic && !first && clear < 5.5 && Math.abs(delta) < 0.65) {
+      const held = this.free(x, z, previous, reach);
+      if (held > clear + 0.6) {
+        this.yaw = previous;
+        clear = held;
+      }
+    }
+    // While sliding, even the last sightline can intersect the post.
+    // Prefer a nearby clear angle to shooting down at the car's roof.
+    if (cinematic && clear < 5.5 && (first || dt > 0)) {
+      const side = delta < 0 ? 1 : -1;
+      for (const offset of [0.065, -0.065, 0.14, -0.14, 0.28, -0.28, 0.46, -0.46]) {
+        const candidate = this.yaw + side * offset;
+        const available = this.free(x, z, candidate, reach);
+        if (available >= 5.5) {
+          this.yaw = candidate;
+          clear = available;
+          break;
+        }
+      }
+    }
     const dx = -Math.sin(this.yaw),
       dz = Math.cos(this.yaw);
-    const reach = portrait ? 7.7 : 6.8;
-    const distance = this.traffic
-      ? Math.max(3.2, trafficClearance(this.traffic, x, z, dx, dz, reach))
-      : reach;
-    const clear = clearance(x, z, dx, dz, distance, false, this.obstruction);
     // Move inside the safe distance immediately, then ease back out after
     // clearing a corner. The camera keeps looking at the car as it moves.
     if (first || clear < this.distance) this.distance = clear;
@@ -130,6 +170,7 @@ export class WalkCamera {
   constructor(
     private readonly obstruction?: Obstruction,
     private readonly traffic?: TrafficCar[],
+    private readonly separate?: (c: TrafficCar) => boolean,
   ) {}
   private distance = -1;
   reset() {
@@ -141,7 +182,9 @@ export class WalkCamera {
     const reach = Math.hypot(orbit, shoulder);
     const dx = (-Math.sin(yaw) * orbit + Math.cos(yaw) * shoulder) / reach;
     const dz = (Math.cos(yaw) * orbit + Math.sin(yaw) * shoulder) / reach;
-    const distance = this.traffic ? trafficClearance(this.traffic, x, z, dx, dz, reach) : reach;
+    const distance = this.traffic
+      ? trafficClearance(this.traffic, x, z, dx, dz, reach, this.separate)
+      : reach;
     const safe = clearance(x, z, dx, dz, distance, true, this.obstruction);
     if (this.distance < 0 || this.distance > safe) this.distance = safe;
     else this.distance += (safe - this.distance) * (1 - Math.exp(-dt * 6));

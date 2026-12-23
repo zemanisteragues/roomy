@@ -1,6 +1,11 @@
 import { clamp, step as dt, type Point } from '../navigation';
 import type { Parked } from '../v003/district';
 import { grid, nearbyBuildings } from './site';
+import { garage, traction } from '../v007/vehicle';
+import { trafficContact } from '../v007/trafficImpact';
+import { vehicleCollision } from '../v008/collision';
+import type { Driver } from '../v007/trafficLanes';
+import { chassis, Drivetrain } from '../v007/dynamics';
 import { outskirts } from './outskirts';
 import {
   bounds,
@@ -99,7 +104,7 @@ function boxHit(
 
 // Project one wall segment onto the vehicle axes and its own normal.
 // Testing edges separately keeps concave courtyards and alley mouths open.
-function wall(p: Body, a: Point, b: Point): Hit | null {
+function wall(p: Body, a: Point, b: Point, angular = false): Hit | null {
   const ax = a[0] - p.x,
     az = a[1] - p.z,
     bx = b[0] - p.x,
@@ -136,7 +141,19 @@ function wall(p: Body, a: Point, b: Point): Hit | null {
       nz = plus < minus ? v : -v;
     }
   }
-  const t = clamp(-(ax * dx + az * dz) / (size * size), 0, 1);
+  // A glancing blow acts at the leading corner. Use the centre of the
+  // touching edge for a square-on impact so it does not cause a spin.
+  let px = 0,
+    pz = 0;
+  if (angular) {
+    const f = nx * fx + nz * fz,
+      r = nz * fx - nx * fz;
+    const fore = Math.abs(f) < 0.04 ? 0 : -Math.sign(f) * halfLength;
+    const side = Math.abs(r) < 0.04 ? 0 : -Math.sign(r) * halfWidth;
+    px = fore * fx - side * fz;
+    pz = fore * fz + side * fx;
+  }
+  const t = clamp(((px - ax) * dx + (pz - az) * dz) / (size * size), 0, 1);
   return { kind: 'solid', x: a[0] + t * dx, z: a[1] + t * dz, nx, nz, penetration };
 }
 
@@ -149,13 +166,14 @@ export function contact(pos: Point, yaw: number, traffic: TrafficSimulation) {
     if (test && (!hit || test.penetration > hit.penetration)) hit = test;
   };
   if (traffic.terrain) {
-    for (const [a, b] of traffic.terrain.edges(p.x, p.z)) check(wall(p, a, b));
+    for (const [a, b] of traffic.terrain.edges(p.x, p.z))
+      check(wall(p, a, b, 'v007' in traffic && !!traffic.v007));
     for (const { x, z, r } of traffic.terrain.props(p.x, p.z))
       check(boxHit(p, p.x - x, p.z - z, r, r, 'solid'));
     // Test in the other car's local frame on curved streets, then
     // transform the impulse and contact point back to world coordinates.
     for (const c of traffic.cars) {
-      if (Math.abs(c.x - p.x) > 6 || Math.abs(c.z - p.z) > 6) continue;
+      if (Math.abs(c.x - p.x) > 8 || Math.abs(c.z - p.z) > 8 || traffic.separate?.(c)) continue;
       const cs = Math.cos(c.yaw),
         s = Math.sin(c.yaw),
         x = p.x - c.x,
@@ -263,9 +281,11 @@ export class Handling {
   impulse = 0;
   slide = 0;
   spin = 0;
+  constructor(readonly drivetrain = new Drivetrain()) {}
   private sequence = 0;
   private deflection?: ReturnType<typeof deflect>;
   reset() {
+    this.drivetrain.reset();
     this.yielding = false;
     this.impact = null;
     this.deflection = undefined;
@@ -280,42 +300,69 @@ export class Handling {
     steer: number,
     target: number,
     brake: boolean,
+    handbrake = false,
+    grade = 0,
+    rough = false,
   ) {
     if (this.impact && (this.impact.time += dt) > 1.5) this.impact = null;
     this.impulse = 0;
     const recoil = this.impact?.kind === 'solid' && this.impact.time < 0.16 && this.impact.speed > 3;
-    if (brake) speed = approach(speed, 0, 15);
+    const car = 'v007' in traffic && traffic.v007 ? garage().vehicle : undefined;
+    if (car) {
+      const next = this.drivetrain.step(
+        car,
+        speed,
+        this.slide,
+        this.spin,
+        steer,
+        target,
+        brake,
+        handbrake,
+        traction(car),
+        grade,
+        rough,
+        !!recoil,
+      );
+      speed = next.speed;
+      this.slide = next.slide;
+      this.spin = next.spin;
+    } else if (brake) speed = approach(speed, 0, 15);
     else if (!recoil) speed = approach(speed, target, target ? 6 : 4);
     this.yielding = false;
     const people = traffic.pedestrians;
     if (people?.nearby.length && speed) {
-      const limit = people.speedLimit(pos, yaw, speed < 0);
+      const limit = people.speedLimit(pos, yaw, speed < 0, !!car);
       if (Math.abs(speed) > limit) {
         this.yielding = true;
         speed = Math.sign(speed) * limit;
       }
     }
-    if (this.deflection) {
-      this.deflection.time -= dt;
-      if (brake || this.deflection.gear !== Math.sign(target) || this.deflection.time <= 0)
-        this.deflection = undefined;
-    }
-    // Recover grip as the bumper clears. Otherwise the sideways impulse
-    // can carry us across the free lane into the next row of cars.
-    const other = this.deflection?.other;
-    const offset = other && (verticalCar(other) ? pos[0] - other.x : pos[1] - other.z);
-    const grip = offset === undefined ? 3.6 : Math.abs(offset) > 2.35 ? 8 : 0.95;
-    this.slide *= Math.exp(-dt * (brake ? 9 : grip));
-    this.spin *= Math.exp(-dt * (brake ? 8 : 3.4));
-    // The rendered wheels turn around +Y, while the driver's yaw is measured
-    // clockwise from north.
-    let steeringRate = (-speed * Math.tan(steer)) / 2.55;
-    if (this.deflection) {
-      const d = this.deflection.yaw - yaw;
-      // Let the driver steer out of the skid immediately.
-      const correction = clamp(6 * Math.atan2(Math.sin(d), Math.cos(d)), -1.7, 1.7);
-      if (steeringRate * this.deflection.outward <= 0 || Math.abs(correction) > Math.abs(steeringRate))
-        steeringRate = correction;
+    // Earlier maps use kinematic steering with a separate impact spin.
+    // In v007 spin already includes the torque from both axles.
+    let steeringRate = 0;
+    if (!car) {
+      if (this.deflection) {
+        this.deflection.time -= dt;
+        if (brake || this.deflection.gear !== Math.sign(target) || this.deflection.time <= 0)
+          this.deflection = undefined;
+      }
+      // Recover grip as the bumper clears. Otherwise the sideways impulse
+      // can carry us across the free lane into the next row of cars.
+      const other = this.deflection?.other;
+      const offset = other && (verticalCar(other) ? pos[0] - other.x : pos[1] - other.z);
+      const grip = offset === undefined ? 3.6 : Math.abs(offset) > 2.35 ? 8 : 0.95;
+      this.slide *= Math.exp(-dt * (brake ? 9 : grip));
+      this.spin *= Math.exp(-dt * (brake ? 8 : 3.4));
+      // The rendered wheels turn around +Y, while the driver's yaw is measured
+      // clockwise from north.
+      steeringRate = (-speed * Math.tan(steer)) / 2.55;
+      if (this.deflection) {
+        const d = this.deflection.yaw - yaw;
+        // Let the driver steer out of the skid immediately.
+        const correction = clamp(6 * Math.atan2(Math.sin(d), Math.cos(d)), -1.7, 1.7);
+        if (steeringRate * this.deflection.outward <= 0 || Math.abs(correction) > Math.abs(steeringRate))
+          steeringRate = correction;
+      }
     }
     const drift = this.slide;
     const heading = yaw + steeringRate * dt;
@@ -323,6 +370,7 @@ export class Handling {
     let vz = -Math.cos(heading) * speed + Math.sin(heading) * drift;
     // Limit the displacement of a bumper between checks. A second contact,
     // such as a car beside a wall, is resolved in the same physics step.
+    const moment = car ? chassis[car].inertia : inertia;
     const steps = Math.max(
       1,
       Math.ceil(((Math.hypot(vx, vz) + 2.55 * Math.abs(steeringRate + this.spin)) * dt) / 0.13),
@@ -338,23 +386,35 @@ export class Handling {
         next[0] += nx * (hit.penetration + 0.001);
         next[1] += nz * (hit.penetration + 0.001);
         const laneNormal = other ? -Math.sin(other.yaw) * nx - Math.cos(other.yaw) * nz : 0;
+        const driver = other && isTraffic(other) && 'lane' in other ? (other as Driver) : undefined;
+        const collision =
+          car && driver && 'v008' in traffic && traffic.v008
+            ? vehicleCollision(driver, chassis[car], hit, next, vx, vz, this.spin)
+            : undefined;
+        const response =
+          car && driver && !collision ? trafficContact(driver, chassis[car].mass, x, z, nx, nz) : undefined;
         const closing =
-          (other ? traffic.longitudinalSpeed(other) : 0) * laneNormal -
-          (vx * nx + vz * nz + (this.spin + steeringRate) * lever);
+          collision?.closing ??
+          (response?.speed ?? (other ? traffic.longitudinalSpeed(other) * laneNormal : 0)) -
+            (vx * nx + vz * nz + (this.spin + steeringRate) * lever);
         if (closing > 0) {
-          // A car can absorb momentum along its wheels. A wall takes the
-          // full normal impulse. Only the player can rotate on contact.
-          const mobility = 1.35;
-          const restitution = closing < 0.95 ? 0 : other ? 0.22 : 0.31;
+          // Resolve the normal impulse at the contact point on both bodies.
+          // Earlier traffic only moves along its own lane.
+          const mobility = response?.mobility ?? 1.35 * laneNormal ** 2;
+          const restitution = closing < 0.95 ? 0 : car ? (other ? 0.16 : 0.19) : other ? 0.22 : 0.31;
           const impulse =
-            ((1 + restitution) * closing) / (1 + (lever * lever) / inertia + mobility * laneNormal ** 2);
+            collision?.normal ?? ((1 + restitution) * closing) / (1 + (lever * lever) / moment + mobility);
           this.impulse += impulse;
-          const drag = clamp(vx * nz - vz * nx, -impulse * 0.11, impulse * 0.11);
+          const drag = collision?.tangent ?? clamp(vx * nz - vz * nx, -impulse * 0.11, impulse * 0.11);
           vx += impulse * nx - drag * nz;
           vz += impulse * nz + drag * nx;
-          this.spin = clamp(this.spin + (impulse * lever) / inertia, -1.95, 1.95);
+          this.spin = collision
+            ? clamp(this.spin + collision.rotation, -2.5, 2.5)
+            : clamp(this.spin + (impulse * lever) / moment, -1.95, 1.95);
           if (other) {
-            if (Math.abs(laneNormal) > 0.01) traffic.push(other, -impulse * laneNormal * mobility);
+            if (collision) traffic.push(other, collision.forward);
+            else if (response) traffic.push(other, response.apply(impulse));
+            else if (Math.abs(laneNormal) > 0.01) traffic.push(other, -impulse * laneNormal * 1.35);
             const skid = !brake && !traffic.terrain && deflect(other, hit, laneNormal, angle, target);
             if (skid) {
               const tangent = skid.dir * (-nz * vx + nx * vz);
@@ -375,12 +435,17 @@ export class Handling {
         hit = contact(next, angle, traffic);
       }
       if (!hit) {
-        // A corner can swing into a walker outside the straight braking
-        // corridor. Keep the last safe pose without a crash or rebound.
-        if (people?.blocksCar(next, angle)) {
+        // Retain the last safe pose around seated people and older maps.
+        // Active v007 walkers respond at the actual swept bumper instead.
+        if (people?.blocksCar(next, angle, !!car)) {
           this.yielding = true;
           vx = vz = this.spin = 0;
           break;
+        }
+        if (car && people?.nearby.length && people.contact) {
+          const drag = people.contact(next, angle, vx, vz, (angle - yaw) / h);
+          vx *= 1 - drag;
+          vz *= 1 - drag;
         }
         pos = next;
         yaw = angle;
@@ -388,7 +453,8 @@ export class Handling {
     }
     // Restore grip gradually after a skid. Bound secondary hits when squeezed
     // between a moving car and a static object.
-    const scale = Math.min(1, 18 / (Math.hypot(vx, vz) || 1));
+    const limit = 'v008' in traffic && traffic.v008 ? 33 : car ? 23 : 18;
+    const scale = Math.min(1, limit / (Math.hypot(vx, vz) || 1));
     this.slide = (vx * Math.cos(yaw) + vz * Math.sin(yaw)) * scale;
     speed = (vx * Math.sin(yaw) - vz * Math.cos(yaw)) * scale;
     if (Math.abs(this.slide) < 1e-5) this.slide = 0;
