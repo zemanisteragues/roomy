@@ -62,6 +62,7 @@ export default function Review({
   close: () => void;
 }) {
   const dialog = useRef<HTMLDialogElement>(null);
+  const title = home.plan.modeled ? 'Room objects' : 'Detected objects';
   useEffect(() => {
     const el = dialog.current!;
     el.showModal();
@@ -72,7 +73,7 @@ export default function Review({
       <dialog
         ref={dialog}
         className="panel-objects review4"
-        aria-label="Detected objects"
+        aria-label={title}
         onClick={(e) => {
           if (e.target === dialog.current) close();
         }}
@@ -85,7 +86,7 @@ export default function Review({
           <div className="panel-heading">
             <div>
               <div className="overline">{home.title}</div>
-              <h2>Detected objects</h2>
+              <h2>{title}</h2>
             </div>
             <button className="round" aria-label="Close objects" onClick={close}>
               <X />

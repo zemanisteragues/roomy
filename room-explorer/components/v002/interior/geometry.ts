@@ -188,7 +188,13 @@ export function hall() {
   return p.finish();
 }
 
-export function cabin() {
+// The interactive cab serves the lobby and the selected apartment.
+export const cabButtons = [
+  { x: 0.933, y: 1.19, z: -12.55, lobby: true },
+  { x: 0.933, y: 1.49, z: -12.55, lobby: false },
+];
+
+export function cabin(interactive = false) {
   const p = new FitOut();
   p.face('stone', [0, 0.004, -11.35], 2.8, 2.7, 0, -Math.PI / 2);
   p.face('stone', [0, 2.79, -11.35], 2.8, 2.7, 0, Math.PI / 2);
@@ -224,12 +230,18 @@ export function cabin() {
   p.box(white, [0, 2.66, -10.062], [2.16, 0.26, 0.112], 'brass');
   p.box(0xffe6b8, [0, 2.774, -11.35], [1.144, 0.024, 1.49]);
   p.box(charcoal, [0.933, 1.367, -12.597], [0.372, 0.877, 0.07]);
-  for (let i = 0; i < 8; i++) {
-    const x = 0.933 + ((i % 2) - 0.5) * 0.143,
-      y = 1.149 + Math.floor(i / 2) * 0.14;
-    p.disc(trim, [x, y, -12.554], 0.055);
-    p.disc(0x242325, [x, y, -12.551], 0.047);
-  }
+  if (interactive) {
+    for (const { x, y, z } of cabButtons) {
+      p.disc(trim, [x, y, z - 0.005], 0.106);
+      p.disc(0x242325, [x, y, z - 0.001], 0.093);
+    }
+  } else
+    for (let i = 0; i < 8; i++) {
+      const x = 0.933 + ((i % 2) - 0.5) * 0.143,
+        y = 1.149 + Math.floor(i / 2) * 0.14;
+      p.disc(trim, [x, y, -12.554], 0.055);
+      p.disc(0x242325, [x, y, -12.551], 0.047);
+    }
   p.box(0xffe9bf, [0.933, 1.686, -12.552], [0.212, 0.017, 0.033]);
   for (let i = 0; i < 6; i++)
     for (let j = 0; j < 5; j++) p.disc(0x4b3928, [-1.089 + 0.025 * i, 1.55 + 0.025 * j, -12.622], 0.005);

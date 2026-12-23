@@ -7,7 +7,17 @@ import Furniture from '../v001/Furniture';
 import type { RoomObject } from '../../lib/v001/types';
 import { highFloor } from '../../lib/v002/site';
 import { createFinishes, painted } from './interior/finishes';
-import { lobby, hall, cabin, door, halfDoor, sides, type DoorKind, type FitOut } from './interior/geometry';
+import {
+  lobby,
+  hall,
+  cabin,
+  cabButtons,
+  door,
+  halfDoor,
+  sides,
+  type DoorKind,
+  type FitOut,
+} from './interior/geometry';
 
 export type RideVisual = { entry: number; lift: number; unit: number; height: number; floor: number };
 type Layers = ReturnType<FitOut['finish']>;
@@ -146,7 +156,14 @@ function HallDoor({ maps, ride, kind }: { maps: Maps; ride: RideVisual; kind: Do
   return sides.map((side) => <Leaf key={side} side={side} maps={maps} ride={ride} kind={kind} />);
 }
 
-type Landing = { floor: number; height: number; streetNumber?: string; title?: string; hasPreview: boolean };
+type Landing = {
+  interactive?: boolean;
+  floor: number;
+  height: number;
+  streetNumber?: string;
+  title?: string;
+  hasPreview: boolean;
+};
 export default function BuildingInterior({ ride, landing }: { ride: RideVisual; landing?: Landing }) {
   const height = landing?.height ?? highFloor;
   const level = landing?.floor ?? 7;
@@ -157,7 +174,11 @@ export default function BuildingInterior({ ride, landing }: { ride: RideVisual; 
   const ground = useRef<T.Group>(null);
   const upper = useRef<T.Group>(null);
   const car = useRef<T.Group>(null);
-  const fit = useMemo(() => ({ ground: lobby(), hall: hall(), car: cabin(), maps: createFinishes() }), []);
+  const interactive = landing?.interactive;
+  const fit = useMemo(
+    () => ({ ground: lobby(), hall: hall(), car: cabin(interactive), maps: createFinishes() }),
+    [interactive],
+  );
   useEffect(
     () => () =>
       Object.values(fit.maps).forEach((m) => {
@@ -229,17 +250,29 @@ export default function BuildingInterior({ ride, landing }: { ride: RideVisual; 
           size={building.length > 3 ? 0.57 : 0.9}
         />
         <Sign text={landing ? shortName : 'E  X  E  T  E  R'} y={0.969} z={-12.618} w={0.84} h={0.128} />
-        {Array.from({ length: 8 }, (_, i) => (
-          <Sign
-            key={i}
-            text={i === 0 ? 'L' : i === 7 ? 'R' : String(i + 1 + Math.max(0, level - 7))}
-            x={0.933 + ((i % 2) - 0.5) * 0.143}
-            y={1.149 + Math.floor(i / 2) * 0.14}
-            z={-12.548}
-            w={0.054}
-            h={0.064}
-          />
-        ))}
+        {interactive
+          ? cabButtons.map(({ x, y, z, lobby }) => (
+              <Sign
+                key={y}
+                text={lobby ? 'L' : String(level)}
+                x={x}
+                y={y}
+                z={z + 0.002}
+                w={0.133}
+                h={0.112}
+              />
+            ))
+          : Array.from({ length: 8 }, (_, i) => (
+              <Sign
+                key={i}
+                text={i === 0 ? 'L' : i === 7 ? 'R' : String(i + 1 + Math.max(0, level - 7))}
+                x={0.933 + ((i % 2) - 0.5) * 0.143}
+                y={1.149 + Math.floor(i / 2) * 0.14}
+                z={-12.548}
+                w={0.054}
+                h={0.064}
+              />
+            ))}
       </group>
     </group>
   );

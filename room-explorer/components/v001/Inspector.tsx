@@ -44,7 +44,7 @@ export default function Inspector({
     <div className="inspection">
       <div>
         <div className="evidence" style={{ '--aspect': plan.size[0] / plan.size[1] } as CSSProperties}>
-          <img src={plan.photo} alt={plan.title + ' source photo'} />
+          <img src={plan.photo} alt={plan.title + (plan.modeled ? ' floor plan' : ' source photo')} />
           {trace && (
             <svg viewBox="0 0 1 1" preserveAspectRatio="none">
               {plan.windows.map((o, i) => (
@@ -84,11 +84,11 @@ export default function Inspector({
             </svg>
           )}
           <button className="glass" aria-pressed={trace} onClick={() => setTrace(!trace)}>
-            <Scan /> Masks
+            <Scan /> {plan.modeled ? 'Outlines' : 'Masks'}
           </button>
         </div>
         <div className="legend">
-          <span>{plan.panorama ? '360° panorama' : 'Partial photo'}</span>
+          <span>{plan.modeled ? 'Floor plan' : plan.panorama ? '360° panorama' : 'Partial photo'}</span>
           <span>
             <i /> {plan.corridor ? 'Opening' : 'Windows'} · {plan.windows.length}
           </span>
@@ -101,15 +101,22 @@ export default function Inspector({
             <div>
               <strong>{label(item)}</strong>
               <p>
-                {item.source === 'grounded'
-                  ? 'Grounding DINO'
-                  : item.source === 'semantic'
-                    ? 'SegFormer'
-                    : 'YOLO11'}{' '}
-                · {Math.round(item.score * 100)}% model score
+                {item.source === 'modeled' ? (
+                  'Modeled furniture'
+                ) : (
+                  <>
+                    {item.source === 'grounded'
+                      ? 'Grounding DINO'
+                      : item.source === 'semantic'
+                        ? 'SegFormer'
+                        : 'YOLO11'}{' '}
+                    · {Math.round(item.score * 100)}% model score
+                  </>
+                )}
               </p>
               <p>
-                Est. {item.width.toFixed(2)} × {item.depth.toFixed(2)} × {item.height.toFixed(2)} m
+                {item.source !== 'modeled' && 'Est. '}
+                {item.width.toFixed(2)} × {item.depth.toFixed(2)} × {item.height.toFixed(2)} m
                 {item.arc ? ' along the curve' : ''}
               </p>
               <p>
@@ -134,9 +141,11 @@ export default function Inspector({
           {plan.objects.length - hidden.length} OF {plan.objects.length} VISIBLE
         </div>
         <p className="subtle">
-          {item
-            ? 'Hide a mistaken detection to remove it from the room and open up its floor space.'
-            : 'No supported furniture detected. The floor is open for exploration.'}
+          {plan.modeled
+            ? 'Select an object to locate it in the room. Hide furniture to explore the open floor.'
+            : item
+              ? 'Hide a mistaken detection to remove it from the room and open up its floor space.'
+              : 'No supported furniture detected. The floor is open for exploration.'}
         </p>
         <div className="results">
           {plan.objects.map((o, i) => (
@@ -150,7 +159,7 @@ export default function Inspector({
                 <span>{String(i + 1).padStart(2, '0')}</span>
                 <i style={{ background: o.color }} />
                 {label(o)}
-                <small>{Math.round(o.score * 100)}%</small>
+                {o.source !== 'modeled' && <small>{Math.round(o.score * 100)}%</small>}
               </button>
               <button
                 aria-label={(hidden.includes(o.id) ? 'Restore ' : 'Hide ') + label(o)}

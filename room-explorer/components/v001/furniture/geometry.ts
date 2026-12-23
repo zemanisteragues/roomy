@@ -13,15 +13,19 @@ export const edges = [-1, 1];
 
 // Dense samples in each fillet and a sparse flat section in the middle. This
 // also leaves enough vertices across an upholstered face for bowed profiles.
-function panel(size: Vec, r: number, cloth: boolean, arc: boolean) {
+function panel(size: Vec, r: number, cloth: boolean, arc: boolean, detailed: boolean) {
   const half = size.map((s) => s / 2);
   const radius = Math.min(r, 0.94 * Math.min(...half));
   const core = new T.Vector3(...half.map((s) => s - radius));
-  const subdivisions = size.map((s, i) =>
-    radius > 0
-      ? 2 * (cloth ? 3 : 2) + Math.max(1, Math.ceil(s / (arc && i === 0 ? 0.065 : cloth ? 0.115 : Infinity)))
-      : 1,
-  );
+  const subdivisions = size.map((s, i) => {
+    if (radius <= 0) return 1;
+    const pitch = arc && i === 0 ? 0.065 : cloth ? (detailed ? 0.09 : 0.115) : Infinity;
+    // Preserve a midspan for bent wood and tapered legs without densely
+    // subdividing the flat surfaces of every piece of cabinetry.
+    const slices =
+      detailed && !cloth && s > 0.16 && size[(i + 1) % 3] < 0.1 && size[(i + 2) % 3] < 0.1 ? 4 : 1;
+    return 2 * (cloth ? 3 : 2) + Math.max(slices, Math.ceil(s / pitch));
+  });
   const [x, y, z] = subdivisions;
   const g = new T.BoxGeometry(...size, x, y, z);
   const { position, normal, uv } = g.attributes;
@@ -61,6 +65,14 @@ function panel(size: Vec, r: number, cloth: boolean, arc: boolean) {
         n.x += ((sx * radius) / half[0]) * 0.23;
         n.y += ((sy * radius) / half[1]) * 0.23;
         n.z += ((sz * radius) / half[2]) * 0.23;
+        if (detailed) {
+          // A little fabric gathers where the broad faces meet the welt.
+          const edge = Math.abs(sx * sy * sz);
+          const fold = Math.sin(14 * sx + 2 * sy - 3 * sz) * Math.sin(12 * sy - 7 * sz);
+          p.addScaledVector(n, radius * edge * fold * 0.045);
+          n.x += 0.059 * edge * Math.cos(13 * sx + 2 * sy - 3 * sz);
+          n.y += 0.046 * edge * Math.cos(11 * sy - 7 * sz);
+        }
         n.normalize();
       }
       position.setXYZ(i, p.x, p.y, p.z);
@@ -97,6 +109,7 @@ export class Pieces {
   constructor(
     id: string,
     readonly radius = 0,
+    readonly realistic = false,
   ) {
     this.random = seeded(id);
   }
@@ -121,7 +134,22 @@ export class Pieces {
 
   box(finish: Finish, color: Tint, pos: Vec, size: Vec, r = 0.006, rot: Vec = zero) {
     const soft = finish === 'linen' || finish === 'pinstripe';
-    const piece = panel(size, r, soft, !!this.radius);
+    const piece = panel(size, r, soft, !!this.radius, this.realistic && (soft || finish === 'timber'));
+    if (this.realistic && finish === 'timber') {
+      // Cut each part from a different area of the board. Grain follows
+      // the long axis of legs and rails even when the part is rotated.
+      const { uv } = piece.attributes;
+      const alongY = size[1] > Math.max(size[0], size[2]);
+      const alongZ = size[2] > Math.max(size[0], size[1]);
+      const u = this.random(),
+        v = this.random();
+      for (let i = 0; i < uv.count; i++) {
+        const turn = alongY || (alongZ && Math.abs(piece.attributes.normal.getX(i)) < 0.5);
+        const a = uv.getX(i),
+          b = uv.getY(i);
+        uv.setXY(i, u + (turn ? b : a), v + (turn ? a : b));
+      }
+    }
     this.add(finish, color, piece, pos, rot, soft ? 0.25 : 0.08);
     return piece;
   }
@@ -150,7 +178,8 @@ export class Pieces {
   // Soft shadows at floor level. A feathered superellipse hugs square feet,
   // round pots or an entire arcing section, and remains visible on thin rugs.
   contact(x: number, z: number, w: number, d: number, strength: number, round = false, y = 0.008) {
-    const g = new T.PlaneGeometry(w * 1.52, d * 1.52, Math.max(14, Math.ceil(w * 10)), 14).rotateX(
+    const steps = this.realistic && round && Math.max(w, d) < 0.3 ? 8 : 14;
+    const g = new T.PlaneGeometry(w * 1.52, d * 1.52, Math.max(steps, Math.ceil(w * 10)), steps).rotateX(
       -Math.PI / 2,
     );
     const p = g.attributes.position,

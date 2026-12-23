@@ -15,10 +15,11 @@ function piping(
   rot: Vec = [0, 0, 0],
 ) {
   // A welt follows the rounded edge where the cushion top meets the side boxing.
+  if (parts.realistic) r = Math.min(r, 0.47 * Math.min(...size));
   const halfW = size[0] / 2 - r;
   const halfH = (back ? size[1] : size[2]) / 2 - r;
   const above = (back ? size[2] : size[1]) / 2 - r;
-  const corner = 0.84 * r;
+  const corner = (parts.realistic ? 0.76 : 0.84) * r;
   const points: T.Vector3[] = [];
   for (let i = 0; i < 4; i++) {
     const cx = i === 0 || i === 3 ? halfW : -halfW,
@@ -27,7 +28,7 @@ function piping(
       const angle = (Math.PI * (i + j / 4)) / 2;
       const x = cx + corner * Math.cos(angle),
         y = cy + corner * Math.sin(angle);
-      const h = above + r * 0.69;
+      const h = above + r * (parts.realistic ? 0.68 : 0.69);
       points.push(back ? new T.Vector3(x, y, h) : new T.Vector3(x, h, y));
     }
     // Constrain the spline on straight runs so the bead stays on the fabric.
@@ -111,14 +112,21 @@ export function sofa(parts: Pieces, item: RoomObject) {
   const curved = parts.radius > 0;
   const base = new T.Color(item.color);
   const cool = base.b > base.r;
-  const textile = mix(base, cool ? 0xc3cdd5 : 0xeadcc8, curved ? 0.31 : 0.1);
+  const textile = parts.realistic
+    ? mix(base, 0x9c9e9a, 0.08)
+    : mix(base, cool ? 0xc3cdd5 : 0xeadcc8, curved ? 0.31 : 0.1);
   const warm = new T.Color(0xa7613c);
   const arm = curved ? 0 : Math.min(0.14 * d, w * 0.154);
-  const count = Math.max(1, Math.round((w - 2 * arm) / (curved ? 0.92 : 0.78)));
+  const seatWidth = parts.realistic ? clamp(d * 0.87, 0.47, 0.78) : 0.78;
+  const count = Math.max(1, Math.round((w - 2 * arm) / (curved ? 0.92 : seatWidth)));
   const pitch = (w - 2 * arm) / count;
   const seatY = h * 0.472;
   const pillows = curved ? Math.max(1, Math.round(w / 0.71)) : Math.min(2, count);
-  const cushion = Math.min(curved ? h * 0.5 : h * 0.452, d * 0.474, (w - 2 * arm) * 0.69);
+  const cushion = Math.min(
+    curved ? h * 0.5 : h * 0.452,
+    d * (parts.realistic ? 0.55 : 0.474),
+    (w - 2 * arm) * 0.69,
+  );
   const cushionZ = curved ? -0.205 * d : -0.006 * d;
   const cushionXs = Array.from({ length: pillows }, (_, i) =>
     curved ? w * ((i + 0.5) / pillows - 0.5) : (i % 2 === 0 ? -1 : 1) * (w * 0.5 - arm - cushion * 0.61),
@@ -171,14 +179,24 @@ export function sofa(parts: Pieces, item: RoomObject) {
       }
       color.setXYZ(k, color.getX(k) * light, color.getY(k) * light, color.getZ(k) * light);
     }
-    piping(parts, tone(hue, 0.72), seatPos, seat, round);
+    piping(parts, tone(hue, parts.realistic ? 0.57 : 0.72), seatPos, seat, round);
     parts.box('linen', tone(hue, 0.61), [px, 0.316 * h, d * 0.505], [seat[0], 0.014 * h, 0.018], 0.006);
     if (!curved) {
       const pos: Vec = [px, 0.717 * h, -d * 0.243];
       const size: Vec = [pitch - 0.012, 0.553 * h, 0.216 * d];
       const rot: Vec = [-0.155 + parts.random() * 0.025, 0, 0.009 * (parts.random() - 0.5)];
-      parts.box('linen', hue, pos, size, 0.064, rot);
-      piping(parts, tone(hue, 0.74), pos, size, 0.064, true, rot);
+      const rest = parts.box('linen', hue, pos, size, 0.064, rot);
+      if (parts.realistic) {
+        // Bake the soft shadow at the base and where cushions press together.
+        const { position, color } = rest.attributes;
+        for (let k = 0; k < position.count; k++) {
+          const edge = pitch / 2 - Math.abs(position.getX(k) - px);
+          const y = (position.getY(k) - seatY) / size[1];
+          const shade = (0.48 + 0.52 * clamp(y * 3, 0, 1)) * (1 - 0.4 * Math.exp(-Math.max(edge, 0) * 38));
+          color.setXYZ(k, color.getX(k) * shade, color.getY(k) * shade, color.getZ(k) * shade);
+        }
+      }
+      piping(parts, tone(hue, parts.realistic ? 0.57 : 0.74), pos, size, 0.064, true, rot);
     }
   }
   for (let i = 0; i < pillows; i++) {
@@ -190,14 +208,17 @@ export function sofa(parts: Pieces, item: RoomObject) {
         : cool
           ? 0x234758
           : warm;
-    const angle = curved ? (parts.random() - 0.5) * 0.24 : side * 0.12;
+    const angle = curved
+      ? (parts.random() - 0.5) * 0.24
+      : side * (parts.realistic ? 0.17 + parts.random() * 0.18 : 0.12);
+    const linen = mix(textile, side === -1 ? 0xe6dfd1 : 0x91b6bb, 0.72);
     pillow(
       parts,
       [cushionXs[i], seatY + cushion * (curved ? 0.4 : 0.43), cushionZ],
       cushion,
       cushion * (curved ? 0.93 : 1),
       [-0.38, -side * (curved ? 0.03 : 0.31), angle],
-      tint,
+      parts.realistic && !curved ? linen : tint,
       !curved && i === 1,
     );
   }

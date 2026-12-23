@@ -16,6 +16,8 @@ export type Home = Pick<Entry, 'buildingId' | 'kind' | 'floor'> & {
   title: string;
   plan: Plan;
   demo?: boolean;
+  layout?: import('../v007/suite').Layout;
+  venue?: 'cafe' | 'market' | 'garage';
 };
 
 import map from './map.json';

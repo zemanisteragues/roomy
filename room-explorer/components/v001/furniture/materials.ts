@@ -24,7 +24,7 @@ export function seeded(id: string) {
 
 // Grayscale tile shared by all instances of the same finish. Values are in
 // sRGB space. A vertex colour supplies the albedo recovered from the photograph.
-function pattern(kind: 'linen' | 'pinstripe' | 'timber' | 'stone') {
+function pattern(kind: 'linen' | 'pinstripe' | 'timber' | 'stone', realistic: boolean) {
   const random = seeded(kind);
   const side = 256,
     tau = Math.PI * 2;
@@ -35,7 +35,23 @@ function pattern(kind: 'linen' | 'pinstripe' | 'timber' | 'stone') {
       const u = (x / side) * tau,
         v = (y / side) * tau;
       let value: number;
-      if (kind === 'timber') {
+      if (realistic && kind === 'timber') {
+        // Warp the annual rings and their finer fibres together. The broad
+        // bands remain visible after mip filtering on distant furniture.
+        const grain =
+          v * 11 +
+          0.91 * Math.sin(u + 1.2 * Math.cos(v * 4)) +
+          0.45 * Math.cos(v * 7 - u) +
+          0.11 * Math.sin(3 * u + 12 * v);
+        const pore = Math.max(0, Math.cos(6 * grain + Math.sin(u * 3 + v))) ** 8;
+        value =
+          221 +
+          12 * Math.sin(grain) +
+          9 * Math.cos(grain * 2.1 - v * 0.1) +
+          10 * Math.cos(2 * v + Math.sin(u)) -
+          pore * 34 +
+          18 * random();
+      } else if (kind === 'timber') {
         const vein = v * 17 + 1.8 * Math.sin(u + Math.cos(v * 4)) + 0.75 * Math.sin(v * 6 + Math.cos(u * 3));
         value =
           231 +
@@ -57,6 +73,13 @@ function pattern(kind: 'linen' | 'pinstripe' | 'timber' | 'stone') {
           53 * Math.pow(Math.abs(Math.cos(vein)), 74) * random() +
           random() * 9 -
           (random() > 0.975 ? random() * 45 : 0);
+      } else if (realistic) {
+        // A broken twill with softly mottled larger yarns avoids the
+        // flat gray appearance of a checkerboard at room scale.
+        const raised = (x + (y >> 1)) % 5 < 2;
+        const fleck = Math.sin(4 * u + 1.4 * Math.cos(5 * v)) + Math.sin(13 * v + 0.6 * Math.cos(6 * u));
+        value = 207 + (raised ? 16 : 0) + fleck * 7 + random() * 44 - (random() < 0.055 ? 60 : 0);
+        if (kind === 'pinstripe' && x % 32 < 7) value *= 0.74;
       } else {
         const warp = ((x >> 1) + (y >> 1)) % 2;
         value = 226 + ((warp ? x : y) % 2) * 19 + random() * 19 - (random() > 0.94 ? 28 : 0);
@@ -78,8 +101,11 @@ function pattern(kind: 'linen' | 'pinstripe' | 'timber' | 'stone') {
 }
 
 const finishes = new Map<Finish, T.Material>();
-export function material(kind: Finish) {
-  const cached = finishes.get(kind);
+const detailed = new Map<Finish, T.Material>();
+export function material(kind: Finish, realistic = false) {
+  const cache =
+    realistic && (kind === 'linen' || kind === 'pinstripe' || kind === 'timber') ? detailed : finishes;
+  const cached = cache.get(kind);
   if (cached) return cached;
   let result: T.Material;
   if (kind === 'shade') {
@@ -93,10 +119,15 @@ export function material(kind: Finish) {
     const p: T.MeshStandardMaterialParameters = { vertexColors: true, roughness: 0.61 };
     if (kind === 'linen' || kind === 'pinstripe' || kind === 'timber' || kind === 'stone') {
       const cloth = kind === 'linen' || kind === 'pinstripe';
-      p.map = pattern(kind);
+      p.map = pattern(kind, realistic);
       p.bumpMap = p.map;
       p.bumpScale = cloth ? 0.0017 : 0.0007;
       p.roughness = cloth ? 0.94 : kind === 'timber' ? 0.48 : 0.34;
+      if (realistic && kind !== 'stone') {
+        p.roughnessMap = p.map;
+        p.roughness = cloth ? 1 : 0.57;
+        p.bumpScale = cloth ? 0.004 : 0.0015;
+      }
     }
     if (kind === 'leaf') Object.assign(p, { side: T.DoubleSide, roughness: 0.44 });
     if (kind === 'brass') Object.assign(p, { metalness: 0.6, roughness: 0.32 });
@@ -115,6 +146,6 @@ export function material(kind: Finish) {
     result = new T.MeshStandardMaterial(p);
   }
   result.name = 'Furniture · ' + kind;
-  finishes.set(kind, result);
+  cache.set(kind, result);
   return result;
 }

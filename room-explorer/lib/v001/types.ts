@@ -2,7 +2,6 @@ import type { Point } from '../navigation';
 export type RoomObject = {
   id: string;
   label: string;
-  score: number;
   color: string;
   x: number;
   z: number;
@@ -18,9 +17,9 @@ export type RoomObject = {
   uv?: [number, number, number, number];
   arc?: number;
   evidence: Point[][];
-  source: 'detector' | 'semantic' | 'grounded';
-};
+} & ({ source: 'detector' | 'semantic' | 'grounded'; score: number } | { source: 'modeled'; score?: never });
 export type Plan = {
+  modeled?: boolean;
   version?: number;
   id: string;
   title: string;

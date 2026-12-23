@@ -444,7 +444,8 @@ export default function Lab({ samples }: { samples: Plan[] }) {
       </button>
       {focus && (
         <button className="glass focused" onClick={() => setFocus(undefined)}>
-          {label(focus)} · {Math.round(focus.score * 100)}% <X size={14} />
+          {label(focus)}
+          {focus.source !== 'modeled' && ' · ' + Math.round(focus.score * 100) + '%'} <X size={14} />
         </button>
       )}
       {notice && (

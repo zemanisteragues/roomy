@@ -249,30 +249,100 @@ export function table(p: Pieces, item: RoomObject) {
   }
 }
 
-export function storage(p: Pieces, item: RoomObject) {
+// A compact screen directly in front of a chair can be a monitor. Keep the
+// original classification, measured footprint and collision box for review.
+export function workstation(item: RoomObject, objects: readonly RoomObject[]) {
+  if (
+    item.label !== 'tv' ||
+    item.style === 'mounted' ||
+    item.base ||
+    item.width < 0.55 ||
+    item.width > 0.95 ||
+    item.height < 1.12 ||
+    item.depth < 0.28
+  )
+    return false;
+  const s = Math.sin(item.yaw),
+    c = Math.cos(item.yaw);
+  const nearby = (o: RoomObject) => {
+    const x = o.x - item.x,
+      z = o.z - item.z;
+    const front = x * s + z * c;
+    return front > 0 && front < 1.6 && Math.abs(c * x - s * z) < item.width / 2 + 0.16;
+  };
+  return (
+    objects.some((o) => o.label === 'chair' && nearby(o)) &&
+    !objects.some((o) => ['table', 'desk', 'sofa'].includes(o.label) && nearby(o))
+  );
+}
+
+export function monitorDesk(p: Pieces, { width: w, height: h, depth: d }: RoomObject) {
+  const top = 0.755,
+    wood = 0x766253,
+    frame = 0x2d3132;
+  p.contact(0, 0, w, d, 0.23);
+  p.box('timber', wood, [0, top - 0.018, 0], [w, 0.036, d], 0.005);
+  for (const side of edges) {
+    const x = side * (w / 2 - 0.036);
+    for (const end of edges)
+      p.box('paint', frame, [x, 0.36, end * (d / 2 - 0.034)], [0.032, 0.72, 0.032], 0.004);
+    p.box('paint', frame, [x, 0.035, 0], [0.031, 0.031, d - 0.054]);
+  }
+  const z = -d * 0.23;
+  const tw = Math.min(w * 0.86, 0.7, ((h - top - 0.058) * 16) / 9),
+    th = (tw * 9) / 16;
+  p.box('paint', frame, [0, top + 0.008, z], [0.23, 0.016, 0.12], 0.005);
+  p.box('paint', frame, [0, (h - th + top) / 2, z], [0.04, h - th - top, 0.034]);
+  p.box('paint', 0x181b1d, [0, h - th / 2, z], [tw, th, 0.032], 0.009);
+  p.box('screen', 0x17212b, [0, h - th / 2, z + 0.017], [tw - 0.016, th - 0.02, 0.004], 0.002);
+  p.box('paint', 0x20272a, [-0.04, top + 0.009, d * 0.23], [0.33, 0.018, 0.11], 0.004);
+  for (let row = 0; row < 4; row++)
+    p.box('paint', 0x454b4c, [-0.04, top + 0.019, d * 0.23 + 0.023 * (row - 1.5)], [0.315, 0.004, 0.017]);
+  p.box('paint', 0x292e33, [0.2, top + 0.014, d * 0.22], [0.056, 0.028, 0.092], 0.013);
+}
+
+export function storage(
+  p: Pieces,
+  item: RoomObject,
+  kitchen?: { finish: 'timber' | 'paint'; color: string },
+) {
   const { width: w, depth: d, height: h, color } = item;
   const tv = item.label === 'tv',
     floating = tv && item.style === 'mounted';
-  const bodyColor = mix(oak, color, 0.33);
+  const bodyColor = kitchen ? new T.Color(kitchen.color) : mix(oak, color, 0.33);
+  const finish = kitchen?.finish ?? 'timber';
   const top = tv ? h * 0.36 : h;
   const doors = Math.max(1, Math.round(w / 0.52));
   if (!floating) {
     p.contact(0, 0, w, d, 0.38);
-    p.box('timber', tone(bodyColor, 0.35), [0, 0.058, 0], [w * 0.925, 0.116, d * 0.8], 0.005);
-    p.box('timber', tone(bodyColor, 0.73), [0, (top + 0.056) / 2, 0], [w, top - 0.116, d * 0.955], 0.007);
+    p.box(finish, tone(bodyColor, 0.35), [0, 0.058, 0], [w * 0.925, 0.116, d * 0.8], 0.005);
+    p.box(finish, tone(bodyColor, 0.73), [0, (top + 0.056) / 2, 0], [w, top - 0.116, d * 0.955], 0.007);
     const span = w / doors;
     for (let i = 0; i < doors; i++) {
       const x = (i + 0.5) * span - w / 2;
       p.box(
-        'timber',
+        finish,
         tone(bodyColor, 0.88 + p.random() * 0.17),
         [x, (top + 0.083) / 2, 0.48 * d],
         [span - 0.006, top - 0.135, 0.029],
         0.004,
       );
-      p.rod('brass', brass, [x, top - 0.09, d * 0.48 + 0.015], [x, top - 0.09, d * 0.48 + 0.043], 0.012);
+      if (kitchen)
+        p.box(
+          'brass',
+          kitchen.finish === 'paint' ? 0x8e8881 : 0xab9573,
+          [x, top - 0.09, d * 0.48 + 0.022],
+          [Math.min(0.18, span * 0.65), 0.012, 0.015],
+          0.003,
+        );
+      else p.rod('brass', brass, [x, top - 0.09, d * 0.48 + 0.015], [x, top - 0.09, d * 0.48 + 0.043], 0.012);
     }
-    p.box('timber', bodyColor, [0, top - 0.015, 0], [w + 0.008, 0.03, d + 0.02]);
+    p.box(
+      kitchen && top < 1.2 ? 'stone' : finish,
+      kitchen && top < 1.2 ? 0xe5ded3 : bodyColor,
+      [0, top - 0.015, 0],
+      [w + 0.008, 0.03, d + 0.02],
+    );
   }
   if (tv) {
     const tw = w * (floating ? 1 : 0.85),

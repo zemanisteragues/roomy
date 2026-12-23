@@ -259,10 +259,25 @@ export class Motion {
   updatePlan(plan: Plan) {
     if (this.plan === plan) return;
     this.cancel();
+    const boundary = this.plan.boundary === plan.boundary ? this.floor.boundary : plan.boundary;
     this.plan = plan;
-    this.floor = new Floor(plan.boundary, plan.objects);
+    this.floor = new Floor(boundary, plan.objects);
     this.grid = undefined;
     if (!this.isFree(this.pose.x, this.pose.z)) this.reset();
+  }
+  // Extend just the collision boundary at open thresholds. Keep the plan's
+  // original outline for the renderer, inspector and room measurements.
+  setBoundary(boundary: Point[]) {
+    this.floor = new Floor(boundary, this.plan.objects);
+    this.grid = undefined;
+    if (!this.isFree(this.pose.x, this.pose.z)) this.reset();
+  }
+  continueFrom(previous: Motion, rotation: number, x: number, z: number) {
+    const c = Math.cos(rotation),
+      s = Math.sin(rotation);
+    this.vx = previous.vx * c - previous.vz * s;
+    this.vz = previous.vx * s + previous.vz * c;
+    Object.assign(this.pose, previous.pose, { x, z, yaw: previous.pose.yaw + rotation });
   }
   get heading() {
     return this.pose.yaw + this.orbit;
@@ -300,18 +315,21 @@ export class Motion {
     this.grid = undefined;
     this.cancel();
   }
+  private pathTo(x: number, z: number): Point[] {
+    const start: Point = [this.pose.x, this.pose.z],
+      end: Point = [x, z];
+    if (this.isFree(x, z) && this.floor.clearLine(start, end, WALK)) return [end];
+    this.grid ??= new Grid(this.floor, WALK);
+    return this.grid.path(start, end);
+  }
+  canReach(x: number, z: number) {
+    return this.isFree(x, z) && this.pathTo(x, z).length > 0;
+  }
   goTo(x: number, z: number) {
     this.cancel();
     if (this.mode === 'drive' || !Number.isFinite(x + z)) return false;
     this.follow = true;
-    const start: Point = [this.pose.x, this.pose.z],
-      end: Point = [x, z];
-    if (this.isFree(x, z) && this.floor.clearLine(start, end, WALK)) {
-      this.route = [end];
-    } else {
-      this.grid ??= new Grid(this.floor, WALK);
-      this.route = this.grid.path(start, end);
-    }
+    this.route = this.pathTo(x, z);
     return !!this.route.length;
   }
   chaseDistance(max: number) {

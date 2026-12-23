@@ -1,0 +1,18 @@
+<svg viewBox="0 0 900 560" xmlns="http://www.w3.org/2000/svg">
+<defs>
+<pattern id="boards" width="12" height="40" patternUnits="userSpaceOnUse"><path d="M0 0V40" stroke="#d4c4af" stroke-width="1"/></pattern>
+<g id="seat" fill="#faf8f2" stroke="#a49d91" stroke-width="2"><rect width="93" height="78" rx="13"/><rect x="8" y="13" width="77" height="53" rx="7"/></g>
+<g id="door" stroke="#85867e" fill="none" stroke-width="2"><path d="M0 0h-66"/><path d="M-66 0A66 66 0 0 0 0 66" stroke-dasharray="5 4"/></g>
+</defs>
+<path fill="#f7f5ee" d="M0 0h900v560H0z"/>
+<rect x="52" y="40" width="790" height="472" fill="#eee6d9"/><rect x="52" y="40" width="790" height="472" fill="url(#boards)"/>
+<path fill="none" stroke="#343e41" stroke-width="13" d="M355 512H52V40H842V512H421 M532 40V132 M532 198V393 M532 459V512 M532 320H842"/>
+<g stroke="#659caa" fill="#d9edea" stroke-width="2"><path d="M119 34h292v12H119z M620 34h172v12H620z M46 155h12v154H46z M836 110h12v151H836z"/></g>
+<use href="#door" x="532" y="132"/><use href="#door" x="532" y="393"/><use href="#door" x="421" y="512" transform="rotate(90 421 512)"/>
+<rect x="112" y="133" width="296" height="215" rx="5" fill="#dfd5c5" stroke="#bcaf9d" stroke-width="2"/>
+<use href="#seat" x="318" y="115"/><use href="#seat" x="318" y="285"/><use href="#seat" x="735" y="75"/>
+<g fill="#f9f7f1" stroke="#a49d91" stroke-width="2">
+<rect x="86" y="120" width="97" height="248" rx="12"/><rect x="97" y="131" width="75" height="75" rx="7"/><rect x="97" y="207" width="75" height="75" rx="7"/><rect x="97" y="283" width="75" height="75" rx="7"/>
+<circle cx="673" cy="168" r="71"/><rect x="573" y="350" width="227" height="34"/><rect x="728" y="463" width="87" height="20"/></g>
+<g fill="#6e756f" font-family="monospace" font-size="13" letter-spacing="3" text-anchor="middle"><text x="450" y="22">13.6 m</text><text x="389" y="547">ENTRY</text></g>
+</svg>
