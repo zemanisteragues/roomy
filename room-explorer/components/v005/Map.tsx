@@ -1,4 +1,5 @@
 'use client';
+import Atlas7 from '../v007/Atlas';
 import Link from 'next/link';
 import { DistrictMap, stopLabel } from '../v006/Atlas';
 import { isCity } from '../../lib/v006/isCity';
@@ -61,7 +62,16 @@ const lines = streets.map((s) => ({ points: path(s.path), alley: s.name.startsWi
 const collator = new Intl.Collator('en', { numeric: true });
 const backBayChoices = Array.from(fronts.values()).sort((a, b) => collator.compare(address(a), address(b)));
 export const distance = (d: number) => (d > 999 ? (d / 1000).toFixed(1) + ' km' : Math.ceil(d) + ' m');
-export const describe = (h: Home) => (h.kind === 'house' ? 'House' : 'Apartment · Floor ' + h.floor);
+export const describe = (h: Home) =>
+  h.venue
+    ? h.venue === 'cafe'
+      ? 'Café'
+      : h.venue === 'garage'
+        ? 'Parking garage'
+        : 'Market'
+    : h.kind === 'house'
+      ? 'House'
+      : 'Apartment · Floor ' + h.floor;
 // Roads beyond the city extract follow the same axes as the streamed blocks.
 function Extension({ x, z, mini }: { x: number; z: number; mini: boolean }) {
   const ix = grid.indexX(x),
@@ -181,7 +191,7 @@ export function Mini({ j, open }: { j: Journey; open: () => void }) {
         <polyline
           points={path(j.preview)}
           fill="none"
-          stroke="#bd712c"
+          stroke={isCity(j.campus) && j.campus.v007 ? '#ffb767' : '#bd712c'}
           strokeWidth={w * 0.022}
           strokeLinecap="round"
           strokeLinejoin="round"
@@ -312,7 +322,11 @@ function Upload({
     </form>
   );
 }
-export default function Atlas({ j, homes, adding, onClose, onSelect, onAdded }: Props) {
+export default function Atlas(props: Props) {
+  const city = props.j.campus;
+  return isCity(city) && city.v007 ? <Atlas7 {...props} city={city} /> : <PreviousAtlas {...props} />;
+}
+function PreviousAtlas({ j, homes, adding, onClose, onSelect, onAdded }: Props) {
   const { campus, resolve: frontOf } = j;
   const city = isCity(campus) ? campus : undefined;
   const area = city ? 'Boston' : campus ? 'UMass Boston' : 'Back Bay';
