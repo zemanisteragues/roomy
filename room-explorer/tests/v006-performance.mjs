@@ -5,7 +5,9 @@ import assert from 'node:assert/strict';
 import { launch, url } from './chrome.mjs';
 
 function sampleFrames(conditions) {
-  localStorage.setItem('roam.sky', JSON.stringify(conditions));
+  const { quality, ...sky } = conditions;
+  if (quality) localStorage.setItem('roam.graphics', quality);
+  localStorage.setItem('roam.sky', JSON.stringify(sky));
   const hooks = (window.__THREE_DEVTOOLS__ = new EventTarget());
   window.framesDrawn = [];
   hooks.addEventListener('observe', ({ detail: renderer }) => {
@@ -15,11 +17,13 @@ function sampleFrames(conditions) {
     renderer.render = function (scene, camera, ...args) {
       const start = performance.now();
       const result = draw.call(this, scene, camera, ...args);
-      if (scene.isScene && scene.fog && camera.isPerspectiveCamera) {
+      // Reflections and mirrors draw extra views between displayed frames.
+      const target = this.getRenderTarget();
+      if (scene.isScene && scene.fog && camera.isPerspectiveCamera && target?.depthTexture) {
         window.framesDrawn.push({
           ms: start - previous,
           x: camera.position.x,
-          width: this.getRenderTarget()?.width,
+          width: target.width,
         });
         previous = start;
       }
@@ -28,6 +32,9 @@ function sampleFrames(conditions) {
   });
 }
 
+const version = process.argv.includes('--v008') ? 'v008' : process.argv.includes('--v007') ? 'v007' : 'v006';
+const quality = version !== 'v006' ? process.env.ROAM_QUALITY || 'Medium' : undefined;
+if (quality) assert.ok(['Low', 'Medium', 'High'].includes(quality));
 const browser = await launch();
 try {
   for (const conditions of [
@@ -37,11 +44,17 @@ try {
     const page = await browser.newPage({ viewport: { width: 1440, height: 900 } });
     const errors = [];
     page.on('pageerror', (e) => errors.push(e.message));
-    await page.addInitScript(sampleFrames, conditions);
-    await page.goto(url + '/v006');
+    page.on('console', (m) => {
+      if (/GL_INVALID|shader error|context lost|framebuffer incomplete/i.test(m.text()))
+        errors.push(m.text().slice(0, 340));
+    });
+    await page.addInitScript(sampleFrames, { ...conditions, quality });
+    await page.goto(url + '/' + version);
     await page
       .locator(`main[data-ready=true][data-weather=${conditions.weather}]`)
       .waitFor({ timeout: 60000 });
+    if (quality) assert.equal(await page.locator('main').getAttribute('data-quality'), quality);
+    if (version === 'v008') assert.equal(await page.locator('main').getAttribute('data-version'), version);
     await page.waitForTimeout(850);
     await page.keyboard.press('v');
     await page.waitForTimeout(1000);
@@ -59,6 +72,8 @@ try {
     const times = frames.map((f) => f.ms).sort((a, b) => a - b);
     const round = (n) => Number(n.toFixed(1));
     console.log({
+      version,
+      ...(quality && { quality }),
       ...conditions,
       frames: times.length,
       fps: round((times.length * 1000) / times.reduce((a, b) => a + b, 0)),
