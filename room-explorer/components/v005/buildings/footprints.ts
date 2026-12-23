@@ -13,6 +13,24 @@ const masonry = [
 const towers = [0xd1c6b8, 0xaaa6a2, 0xb6c6cc, 0x999593];
 const stone = [0xcfbfac, 0xbeb6a9, 0x917d69, 0x996f55, 0x806454, 0xbca98e];
 
+// The skyline and the street-level renderer share this choice. Surveyed
+// heights, boundaries, entrances and sill elevations remain unchanged.
+type Glazing = 'terminal' | 'offices' | 'harbor';
+const granite = [0xd8cbb8, 0xb6aa99, 0xa79f95, 0xbeaf9e];
+const metal = [0xc1cbd0, 0x8a9aa4, 0x6f8189, 0xd4dbdb];
+const spandrels = {
+  terminal: [0xc8d3d9, 0xa1b4bf, 0xb1bfc9, 0x7c97aa],
+  offices: [0x8e938e, 0xbeafa1, 0x827a70, 0x979fa8],
+  harbor: [0x789da5, 0xacc4c6, 0x879da8, 0x628590],
+};
+const rowhouses: Record<string, number[]> = {
+  'Beacon Hill': [0x894032, 0x9a4a3a, 0x84483e, 0x753631, 0x9d5945],
+  'Back Bay': [0x885345, 0x9c6649, 0x77463b, 0xa2765c, 0xba9976, 0x804f40],
+  'North End': [0x884339, 0x9f5440, 0x884b37, 0xbc846a],
+  Downtown: [0xb2997a, 0xb4a490, 0x926958, 0x975d48],
+  Seaport: [0x97503e, 0xac664e, 0xa47358, 0xb69680],
+};
+
 // Elevations are relative to a level floor, even when one end of the
 // building stands higher than the other. The foundation closes the gap.
 export type GroundFloor = { floor: number; bottom: number; minHeight: number; shops: boolean };
@@ -21,6 +39,7 @@ export type Lot = {
   top: number;
   entry?: Entry;
   tower: boolean;
+  glazing?: Glazing;
   clay: number;
   stone: number;
   seed: number;
@@ -37,6 +56,7 @@ export type Front = {
   stone: number;
   seed: number;
   tower: boolean;
+  glazing?: Glazing;
   commercial: boolean;
   // Reserve a doorway along the local X axis, including around bay windows.
   portal?: number;
@@ -125,28 +145,44 @@ class Surface {
   }
 }
 
-// Normalize polygon winding so the right-hand side of each edge faces
-// the street in the viewer's X/Z coordinate system.
-function lotFor(b: Building, entry?: Entry, grade?: GroundFloor): Lot {
-  const path = b.path.slice();
-  const area = path.reduce((v, [x, z], i) => {
+function twiceArea(path: Point[]) {
+  return path.reduce((v, [x, z], i) => {
     const [a, b] = path[(i + 1) % path.length];
     return v + x * b - z * a;
   }, 0);
+}
+
+// Keep smaller wharf warehouses in brick. Broad low terminals get
+// curtain walls even when below the conventional tower threshold.
+export function glazingFor(b: Building, region: string, area = twiceArea(b.path)): Glazing | undefined {
+  const sqm = Math.abs(area) / 2;
+  if (region === 'Logan Airport') return 'terminal';
+  if (region === 'Seaport' && (b.height > 22 || (sqm > 440 && b.height > 11))) return 'harbor';
+  if (region === 'Downtown' && (b.height > 25 || (sqm > 620 && b.height > 16))) return 'offices';
+}
+
+// Normalize polygon winding so the right-hand side of each edge faces
+// the street in the viewer's X/Z coordinate system.
+export function lotFor(b: Building, entry?: Entry, grade?: GroundFloor, region?: string): Lot {
+  const path = b.path.slice();
+  const area = twiceArea(path);
   if (area > 0) path.reverse();
   const draw = seeded(b.id);
   const seed = Math.floor(draw() * 90871);
   const top = Math.max(entry ? 4.6 : 2.6, b.height > 0 ? b.height : 12 + draw() * 5, grade?.minHeight ?? 0);
-  const tower = top > 34;
-  const colors = tower ? towers : masonry;
+  const glazing = region && entry?.kind !== 'house' ? glazingFor(b, region, area) : undefined;
+  const tower = top > 34 || !!glazing;
+  const colors = glazing ? spandrels[glazing] : tower ? towers : (region && rowhouses[region]) || masonry;
+  const trim = glazing ? metal : region === 'Beacon Hill' || region === 'Downtown' ? granite : stone;
   return {
     path,
     top,
     tower,
+    glazing,
     entry,
     grade,
     clay: colors[seed % colors.length],
-    stone: stone[(seed >> 2) % stone.length],
+    stone: trim[(seed >> 2) % trim.length],
     seed,
   };
 }
@@ -211,13 +247,14 @@ export function district(
   entries: Entry[],
   paint: Paint,
   survey?: (building: Building, entry?: Entry) => GroundFloor,
+  region?: (p: Point) => string,
 ) {
   const portals = new Map(entries.map((e) => [e.buildingId, e]));
   const lots = buildings
     .filter((b) => b.path.length >= 3)
     .map((b) => {
       const entry = portals.get(b.id);
-      return lotFor(b, entry, survey?.(b, entry));
+      return lotFor(b, entry, survey?.(b, entry), region?.(b.path[0]));
     });
   const height = heightIndex(lots);
   const tiles = new Map<string, Tile>();
@@ -301,6 +338,7 @@ function shellFor(tile: Tile, height: ReturnType<typeof heightIndex>, paint: Pai
         top,
         stone,
         tower,
+        glazing: lot.glazing,
         portal,
         commercial,
         floor,

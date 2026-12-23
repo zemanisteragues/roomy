@@ -3,16 +3,103 @@ import { Earcut } from 'three/src/extras/Earcut.js';
 import type { Tile } from '../../v005/buildings/footprints';
 import { atmosphere } from '../../../lib/v006/atmosphere';
 import { interiorLight } from './windows';
+import { rooftops } from './rooftops';
+
+// Haze in clear weather leaves contrast on tall buildings above the
+// street. Return to the exact sky tint before the streaming boundary.
+function skylineHaze(shader: { vertexShader: string; fragmentShader: string }, instanced: boolean) {
+  const at = instanced ? '(instanceMatrix*vec4(position,1.)).xyz' : 'position';
+  const varying = 'varying vec2 vSkylineDistance;\n';
+  shader.vertexShader =
+    varying +
+    shader.vertexShader.replace(
+      '#include <begin_vertex>',
+      `
+    #include <begin_vertex>
+    vec3 roofPosition=${at};
+    vSkylineDistance=vec2(length(roofPosition.xz-cameraPosition.xz),roofPosition.y-cameraPosition.y);
+  `,
+    );
+  shader.fragmentShader =
+    varying +
+    shader.fragmentShader.replace(
+      '#include <fog_fragment>',
+      `
+    vec3 beforeHaze=gl_FragColor.rgb;
+    #include <fog_fragment>
+    #if defined(USE_FOG) && !defined(FOG_EXP2)
+      if(${instanced ? 'true' : 'closeDetail > .5'}){
+        float highAir=smoothstep(4.,68.,vSkylineDistance.y);
+        float clearAir=smoothstep(700.,1100.,fogFar);
+        float beyond=smoothstep(250.,760.,vSkylineDistance.x);
+        float fade=1.-smoothstep(1060.,1160.,vSkylineDistance.x);
+        gl_FragColor.rgb=mix(gl_FragColor.rgb,beforeHaze,(.10+.28*highAir)*clearAir*beyond*fade);
+      }
+    #endif
+  `,
+    );
+}
+
+// Give a curtain wall one coherent tint per face and reflect a broad sky
+// gradient. Wider structural columns and mechanical bands remain legible
+// long after individual panes fall below a pixel.
+const farGlazing = /* glsl */ `
+  if(closeDetail > .5){
+    float style=fract(dot(floor(vOrigin.xz*.5+.5),vec2(.637,.421)));
+    vec2 across=normalize(vPitch.xz);
+    vec2 unitNormal=vec2(-across.y,across.x);
+    vec2 toEye=cameraPosition.xz-vOrigin.xz-vPitch.xz*vBay.x;
+    float aspect=abs(dot(normalize(toEye),unitNormal));
+    float exposure=.45+.55*max(0.,dot(unitNormal,vec2(-.75,.66)));
+    float heightMix=smoothstep(2.,58.,vBay.y*vPitch.y);
+    float shine=mix(.36,1.,heightMix)*(.55+.45*exposure);
+    vec3 sky=mix(vec3(.131,.248,.356),vec3(.38,.405,.39),style);
+    sky=mix(sky,vec3(.37,.235,.146),dusk*.77);
+    float louver=1.-smoothstep(.019-aa.y*.2,.062+aa.y*.2,abs(fract(vBay.y/5.+.57)-.5));
+    float pier=1.-smoothstep(.012-aa.x*.23,.038+aa.x*.23,abs(fract(vBay.x/4.+.5)-.5));
+    vec3 glazing=mix(vec3(.019,.046,.064),sky,shine*(.58+.35*(1.-aspect)));
+    glazing*=.87+.27*seed;
+    glass=mix(glass,glazing,tower*.89);
+    glass*=1.-tower*(.28*louver+.22*pier);
+    diffuseColor.rgb*=mix(.80,1.10,exposure)*(.66+.34*heightMix);
+    diffuseColor.rgb*=1.-.27*tower*louver;
+
+    // Across a courtyard the same proxy can be only a few metres away.
+    // Filter each frame and sill by its projected width.
+    float closeBay=1.-smoothstep(.012,.055,max(aa.x,aa.y));
+    if(closeBay>.0){
+      vec2 borders=edge-inset;
+      float frame=min(borders.x,borders.y);
+      float px=max(aa.x,aa.y);
+      vec3 trim=mix(vec3(.29,.26,.218),vec3(.093,.112,.12),style);
+      float sill=(1.-smoothstep(.014,.018+aa.y,abs(p.y-inset.y+.028)))
+                *smoothstep(-.052-aa.x,-.052+aa.x,borders.x);
+      float reveal=smoothstep(-.031-px,-.031+px,frame);
+      diffuseColor.rgb*=1.-closeBay*reveal*.65;
+      diffuseColor.rgb=mix(diffuseColor.rgb,trim*1.47,sill*closeBay);
+      float shade=1.-smoothstep(.0,.18,1.-inset.y-p.y);
+      float blind=step(.64,seed)*smoothstep(.53+.24*style-aa.y,.53+.24*style+aa.y,p.y);
+      vec3 paneColor=glass*(.69+.46*smoothstep(.28,.77,p.y));
+      paneColor=mix(paneColor,vec3(.26,.237,.212),blind*.7);
+      paneColor*=1.-.5*shade;
+      float bars=1.-smoothstep(.006,.012+px,min(abs(p.x-.5),abs(p.y-.534)));
+      float jamb=1.-smoothstep(.012-px,.029+px,frame);
+      glass=mix(glass,mix(paneColor,trim,.83*max(jamb,bars)),closeBay);
+      pane.x*=1.-closeBay*.49*max(jamb,bars);
+    }
+  }
+`;
 
 // At a distance, shade whole walls in one pass. The local bay spacing
 // matches the near façades. Filter sub-pixel mullions before they shimmer.
-export function horizonMaterial() {
+export function horizonMaterial(high?: T.IUniform<number>) {
   const material = new T.MeshBasicMaterial({ vertexColors: true });
-  material.customProgramCacheKey = () => 'boston-horizon';
+  material.customProgramCacheKey = () => (high ? 'boston-horizon-7' : 'boston-horizon');
   material.onBeforeCompile = (shader) => {
     const varying = 'varying vec3 vBay; flat varying vec3 vOrigin, vPitch;\n';
     shader.uniforms.night = atmosphere.night;
     shader.uniforms.dusk = atmosphere.dusk;
+    if (high) shader.uniforms.closeDetail = high;
     shader.vertexShader =
       varying +
       'attribute vec3 bay; attribute vec2 pitch;\n' +
@@ -27,6 +114,7 @@ export function horizonMaterial() {
       );
     shader.fragmentShader =
       varying +
+      (high ? 'uniform float closeDetail;\n' : '') +
       interiorLight +
       shader.fragmentShader.replace(
         '#include <color_fragment>',
@@ -47,6 +135,7 @@ export function horizonMaterial() {
         vec3 glass=mix(vec3(.034,.055,.078),vec3(.093,.178,.248),rise);
         glass*=.82+.38*seed;
         glass=mix(glass,vec3(.39,.26,.15),smoothstep(.96,1.,seed)*.58);
+        ${high ? farGlazing : ''}
         diffuseColor.rgb=mix(diffuseColor.rgb,glass,pane.x*pane.y);
         diffuseColor.rgb*=.73+.27*smoothstep(-.2,2.4,vBay.y);
         // As the panes approach a pixel, integrate their mean radiance
@@ -62,6 +151,7 @@ export function horizonMaterial() {
       diffuseColor.rgb+=lamps;
       `,
       );
+    if (high) skylineHaze(shader, false);
   };
   return material;
 }
@@ -182,8 +272,9 @@ function build(tiles: Tile[], material: T.Material) {
   return { mesh, update };
 }
 
-export function horizon(tiles: Tile[], group: T.Group) {
-  const material = horizonMaterial();
+export function horizon(tiles: Tile[], group: T.Group, high?: T.IUniform<number>) {
+  const material = horizonMaterial(high);
+  let equipment: ReturnType<typeof rooftops> | undefined;
   const buckets = new Map<string, { bounds: T.Box2; tiles: Tile[]; patch?: ReturnType<typeof build> }>();
   const center = new T.Vector2();
   for (const tile of tiles) {
@@ -196,7 +287,20 @@ export function horizon(tiles: Tile[], group: T.Group) {
   }
   return {
     material,
+    dispose() {
+      material.dispose();
+      equipment?.mesh.material.dispose();
+    },
     update(p: T.Vector2, near: Set<Tile>) {
+      if (high?.value) {
+        if (!equipment) {
+          equipment = rooftops(tiles);
+          equipment.mesh.material.onBeforeCompile = (shader) => skylineHaze(shader, true);
+          group.add(equipment.mesh);
+        }
+        equipment.update(p);
+      }
+      if (equipment) equipment.mesh.visible = !!high?.value;
       for (const b of buckets.values()) {
         const d = b.bounds.distanceToPoint(p);
         if (d > 1170) {

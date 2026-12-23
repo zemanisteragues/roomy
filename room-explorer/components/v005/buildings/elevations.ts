@@ -11,6 +11,48 @@ const sides = [-1, 1];
 const frames = [0xcabfab, 0x232a29, 0x65645e, 0x2a3430, 0x2b2725];
 const doors = [0x23443c, 0x52271d, 0x1b313c, 0x262828];
 
+// Align the structural fins to the curtain-wall shader's 1.73 m bays.
+// Keep the roof cap, lobby and transom at both detail levels so the
+// silhouette stays put as the trim switches from quads to solids.
+function curtain(f: Facade, a: Front, detail: boolean) {
+  const { width: w, top, base, stone, glazing, portal } = a;
+  const airport = glazing === 'terminal';
+  const accent = airport ? 0x17416c : glazing === 'harbor' ? 0x315660 : 0x383b40;
+  f.box(stone, 0, top - 0.19, 0.08, w, 0.38, 0.34);
+  if (top < 4.15 || w < 1.1) return;
+  const count = Math.max(1, Math.round(w / 1.73));
+  const pitch = w / count;
+  const start = Math.max(3.9, base);
+  if (top > start + 0.4) {
+    const stride = airport ? 2 : glazing === 'harbor' ? 3 : 4;
+    for (let i = stride; i < count; i += stride) {
+      const x = pitch * i - w / 2;
+      f.box(stone, x, (top + start) / 2, 0.1, 0.145, top - start, 0.32);
+    }
+  }
+  if (base > 0.12) return;
+  f.box(accent, 0, 3.66, 0.11, w, 0.44, 0.31);
+  f.box(stone, 0, 0.31, 0.062, w, 0.47, 0.128);
+  if (w < 6 || portal !== undefined) return;
+  const canopy = airport ? Math.min(w - 0.2, 19) : 5.7;
+  const depth = airport ? 1.92 : 1.1;
+  f.box(stone, 0, 3.36, depth / 2, canopy, 0.16, depth);
+  f.box(accent, 0, 3.54, depth - 0.07, canopy, 0.22, 0.16);
+  f.box(slate, 0, 1.56, 0.14, 3.21, 2.89, 0.19);
+  for (const side of sides) {
+    f.box(0x7394a8, side * 0.756, 1.56, 0.245, 1.402, 2.648, 0.04, 'window');
+    if (!detail) continue;
+    f.box(stone, side * 0.177, 1.37, 0.31, 0.049, 0.83, 0.077);
+    f.box(stone, side * 0.76, 1.13, 0.27, 1.41, 0.082, 0.032);
+  }
+  if (detail) {
+    const beams = Math.ceil(canopy / 2.55);
+    for (let i = 0; i < beams; i++)
+      f.box(accent, canopy * ((i + 0.5) / beams - 0.5), 3.21, depth * 0.48, 0.084, 0.15, depth * 0.96);
+    f.box(0xffeed4, 0, 3.25, depth * 0.89, canopy - 0.33, 0.07, 0.064, 'light');
+  }
+}
+
 function panes(f: Facade, a: Front, detail: boolean) {
   const { width: w, seed, top, base, stone, tower } = a;
   const roof = top > 5 ? top - 0.24 : top;
@@ -166,6 +208,10 @@ export function elevation(fronts: Front[], paint: Paint, near: boolean, stoop?: 
   for (const a of fronts) {
     const { x, z, yaw, width, base: lowest, portal } = a;
     const f = new Facade(main, x, z, yaw, a.floor);
+    if (a.glazing) {
+      curtain(f, a, near);
+      continue;
+    }
     panes(f, a, false);
     if (near) panes(f, a, true);
     if (lowest > 0.12) continue;
