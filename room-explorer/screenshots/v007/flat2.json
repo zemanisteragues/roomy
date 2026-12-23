@@ -1,0 +1,51 @@
+{
+  "name": "Insta360 X4 · Flat 2",
+  "rooms": [
+    {
+      "clip": "living",
+      "north": 90,
+      "time": 2.55,
+      "frame": 2240,
+      "labels": [
+        "bed",
+        "tv",
+        "cabinet",
+        "chair"
+      ],
+      "windows": 1,
+      "capture": "192e937f37891e38230240a0",
+      "size": [
+        5.09,
+        5.02
+      ],
+      "pin": [
+        0.4846,
+        0.4343
+      ]
+    },
+    {
+      "clip": "kitchen",
+      "north": 270,
+      "time": 2.2,
+      "frame": 2288,
+      "labels": [
+        "sofa",
+        "cabinet",
+        "cabinet",
+        "chair"
+      ],
+      "windows": 1,
+      "capture": "017ce0c4a0ae7d781eae11d3",
+      "size": [
+        5.2,
+        3.31
+      ],
+      "pin": [
+        0.2843,
+        0.5325
+      ]
+    }
+  ],
+  "candidates": 2,
+  "url": "http://127.0.0.1:3000/v007?tour=suite-3ddd6a4d567a05b6e08534cf"
+}

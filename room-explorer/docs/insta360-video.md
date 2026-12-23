@@ -1,6 +1,8 @@
 # Proposed Insta360 room walkthroughs
 
-**Proposed for a future release.** The goal is to let property owners choose between a single 360° photo and a recorded walkthrough. Today, **Add home** in [v005](../README.md#boston-in-v005) and [v006](../README.md#boston-in-v006) accepts a stitched 2:1 JPEG, PNG or WebP photo. If you already have video, export one sharp panoramic still to use now.
+**Available in [v007](v007.md)** — select a stitched video, review sharp frames locally and reconstruct one frame per floor-plan pin. The [Flat 1 test](../samples/v007/README.md) uses two clips and a layout estimated from the same capture. It checks video decoding, pin placement and walking between rooms. Combining observations of the same furniture across views remains a proposal.
+
+The goal is to let property owners choose between a single 360° photo and a recorded walkthrough. Today, **Add home** in [v005](../README.md#boston-in-v005) and [v006](../README.md#boston-in-v006) accepts a stitched 2:1 JPEG, PNG or WebP photo. If you already have video, export one sharp panoramic still to use now.
 
 A panorama shows every direction from one spot. Moving the camera can reveal a chair hidden behind a sofa and show how much space separates them. The first experiment would use those extra views to improve detection and keep real walking paths open in one room.
 
