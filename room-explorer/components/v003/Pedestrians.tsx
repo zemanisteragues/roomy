@@ -5,13 +5,27 @@ import { useEffect, useMemo, memo } from 'react';
 import * as T from 'three';
 import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
 import type { TrafficSimulation } from '../../lib/v003/traffic';
+import { preferences } from '../../lib/v007/preferences';
+import type { Fall } from '../../lib/v007/fall';
+import { reactToCar, reactionYaw } from '../v007/pedestrianPose';
+import { tailored, woven } from '../v007/people';
+import { atmosphere } from '../../lib/v006/atmosphere';
 import { district, type District } from '../../lib/v003/district';
 
 type Point = [number, number, number];
+type Pose = {
+  x: number;
+  z: number;
+  yaw: number;
+  moving?: boolean;
+  distance?: number;
+  seated?: boolean;
+  fall?: Fall;
+};
 export type Stroll = {
   id: string;
   speed: number;
-  at: (time: number) => { x: number; z: number; yaw: number };
+  at: (time: number) => Pose;
 };
 type Path =
   | Stroll
@@ -56,7 +70,7 @@ function sidewalks(ix: number, iz: number, grid: District) {
     }
   return walks;
 }
-function location(path: Path, time: number) {
+function location(path: Path, time: number): Pose {
   if ('at' in path) return path.at(time);
   const { start, end, side, axis, lane, vertical } = path;
   const length = end - start,
@@ -138,7 +152,7 @@ const trim = 0x323139,
   dark = 0x282124,
   ivory = 0xefe2ce;
 
-function tailor(p: People, n: number) {
+function tailor(p: People, n: number, living: boolean, high = false) {
   const coat = jackets[n % jackets.length],
     face = skin[n % skin.length];
   const pants = [0x29303c, 0x364e60, 0x4c433b, 0x272934][n % 4];
@@ -147,8 +161,49 @@ function tailor(p: People, n: number) {
   const tall = n % 3 === 0,
     slim = n % 2 === 1;
   const scale = (tall ? 1.065 : slim ? 0.947 : 1) + 0.016 * Math.sin(n);
-  const body = p.joint();
   const w = (slim ? 0.167 : 0.194) + 0.016 * Math.sin(n * 0.977);
+  const palette = { coat, face, pants, hair, scarf, w, slim };
+  const { body, head, limbs } = high ? tailored(p, n, palette) : standard(p, n, palette);
+  // Accessories are rigid joints in the shared skeleton. Keep the
+  // material and number of draw calls constant when the weather changes.
+  let canopy: T.Bone | undefined, phone: T.Bone | undefined;
+  if (living) {
+    canopy = p.joint();
+    p.box(0x473931, [0, 0.451, 0], [0.014, 1.142, 0.014]);
+    p.box(trim, [0, -0.041, 0], [0.035, 0.197, 0.032]);
+    const canvas = [0x28374d, 0x2d3a36, 0xab412b, 0xd1973a, 0x453745, 0x836451][n % 6];
+    p.cloth(
+      canvas,
+      [0, 0, 0],
+      [
+        [1.026, 0.028, 0.028],
+        [1.005, 0.19, 0.19],
+        [0.963, 0.342, 0.342],
+        [0.883, 0.493, 0.493],
+        [0.764, 0.591, 0.591],
+        [0.756, 0.59, 0.59],
+        [0.88, 0.482, 0.482],
+        [0.947, 0.337, 0.337],
+        [0.99, 0.19, 0.19],
+        [1.013, 0.028, 0.028],
+      ],
+    );
+    p.oval(dark, [0, 1.037, 0], [0.018, 0.032, 0.018]);
+    phone = p.joint();
+    p.box(0x21242b, [0, 0.036, 0.018], [0.084, 0.161, 0.016]);
+    p.box(0x759aac, [0, 0.043, 0.008], [0.072, 0.126, 0.004]);
+  }
+  return { scale, w, body, head, limbs, canopy, phone };
+}
+
+export type CrowdActor = ReturnType<typeof tailor>;
+
+function standard(
+  p: People,
+  n: number,
+  { coat, face, pants, hair, scarf, w, slim }: Parameters<typeof tailored>[2],
+) {
+  const body = p.joint();
   p.cloth(
     pants,
     [0, 0, 0],
@@ -325,12 +380,16 @@ function tailor(p: People, n: number) {
     p.oval(face, [-s * 0.014, -0.295, 0.032], [0.013, 0.039, 0.018]);
     return { s, thigh, shin, foot, arm, wrist };
   });
-  return { scale, w, body, head, limbs };
+  return { body, head, limbs };
 }
 
-function build() {
+export function buildCrowd(living: boolean, options = preferences) {
   const p = new People();
-  const actors = Array.from({ length: 26 }, (_, i) => ({ path: null as Path | null, ...tailor(p, i) }));
+  const actors = Array.from({ length: 26 }, (_, i) => ({
+    path: null as Path | null,
+    pose: undefined as Pose | undefined,
+    ...tailor(p, i, living),
+  }));
   const mesh = new T.SkinnedMesh(
     mergeGeometries(p.parts),
     new T.MeshStandardMaterial({ vertexColors: true, roughness: 0.84 }),
@@ -354,44 +413,120 @@ function build() {
   );
   shade.frustumCulled = false;
   shade.instanceMatrix.setUsage(T.DynamicDrawUsage);
-  return { actors, mesh, shade };
+  const standardMesh = { geometry: mesh.geometry, material: mesh.material };
+  let detail: typeof standardMesh | undefined;
+  let active = -1;
+  const starts = [0];
+  let indices: Uint32Array | undefined;
+  let high = false;
+  function quality() {
+    const next = living && options.quality === 'High';
+    if (next === high) return high;
+    high = next;
+    // Only the clothes and face change. Reuse all live poses, route
+    // assignments and the existing GPU bone texture when switching modes.
+    if (high && !detail) {
+      const clothes = new People();
+      for (let i = 0; i < actors.length; i++) {
+        const first = clothes.parts.length;
+        tailor(clothes, i, true, true);
+        let end = starts[i];
+        for (let j = first; j < clothes.parts.length; j++) end += clothes.parts[j].index!.count;
+        starts.push(end);
+      }
+      detail = { geometry: mergeGeometries(clothes.parts), material: woven() };
+      indices = new Uint32Array(detail.geometry.index!.array);
+      detail.geometry.index!.setUsage(T.DynamicDrawUsage);
+    }
+    const source = high ? detail! : standardMesh;
+    mesh.geometry = source.geometry;
+    mesh.material = source.material;
+    return high;
+  }
+  // Exclude unused people and distant walkers behind the camera before
+  // GPU skinning and shadow draws. Repack only when membership changes.
+  function visible(mask: number) {
+    if (!high || !indices || mask === active) return;
+    active = mask;
+    const index = mesh.geometry.index!;
+    let count = 0;
+    for (let i = 0; i < actors.length; i++) {
+      if (!(mask & (1 << i))) continue;
+      index.array.set(indices.subarray(starts[i], starts[i + 1]), count);
+      count += starts[i + 1] - starts[i];
+    }
+    mesh.geometry.setDrawRange(0, count);
+    index.clearUpdateRanges();
+    if (count) {
+      index.addUpdateRange(0, count);
+      index.needsUpdate = true;
+    }
+  }
+  function dispose() {
+    mesh.skeleton.dispose();
+    standardMesh.geometry.dispose();
+    standardMesh.material.dispose();
+    detail?.geometry.dispose();
+    detail?.material.dispose();
+    shade.material.dispose();
+    shade.geometry.dispose();
+    shade.dispose();
+  }
+  return { actors, mesh, shade, quality, visible, dispose };
 }
-type Crowd = ReturnType<typeof build>;
+type Crowd = ReturnType<typeof buildCrowd>;
 
 const shadow = new T.Matrix4();
-function animate(
-  { actors, shade }: Crowd,
+export function animateCrowd(
+  { actors, shade, quality, visible: show }: Crowd,
   time: number,
   paths: Path[],
   camera: T.Vector3,
   ground?: (x: number, z: number) => number,
+  forward?: T.Vector3,
 ) {
+  const high = quality();
+  let mask = 0;
   const candidates = paths
     .map((path) => {
-      const { x, z } = location(path, time);
-      return { path, d: (x - camera.x) ** 2 + (z - camera.z) ** 2 };
+      const pose = location(path, time);
+      return { path, pose, d: (pose.x - camera.x) ** 2 + (pose.z - camera.z) ** 2 };
     })
     .filter((a) => a.d < 105 ** 2)
-    .sort((a, b) => a.d - b.d)
+    // Keep a reacting pedestrian in the fixed pool until they recover.
+    .sort((a, b) => Number(!!b.pose.fall) - Number(!!a.pose.fall) || a.d - b.d)
     .slice(0, actors.length);
-  const visible = new Map(candidates.map(({ path }) => [path.id, path]));
+  const visible = new Map(candidates.map((entry) => [entry.path.id, entry]));
   // Keep the same wardrobe as long as a walker remains nearby.
   for (const a of actors) {
-    if (a.path && !visible.delete(a.path.id)) a.path = null;
+    if (!a.path) continue;
+    const entry = visible.get(a.path.id);
+    visible.delete(a.path.id);
+    a.path = entry?.path ?? null;
+    a.pose = entry?.pose;
   }
-  const newcomers = visible.values();
+  const unused = visible.values();
   let shadowIndex = 0;
   for (const [i, a] of actors.entries()) {
-    if (!a.path) a.path = newcomers.next().value ?? null;
     if (!a.path) {
+      const entry = unused.next().value;
+      a.path = entry?.path ?? null;
+      a.pose = entry?.pose;
+    }
+    if (a.canopy) a.canopy.position.y = -250;
+    if (a.phone) a.phone.position.y = -250;
+    if (!a.path || !a.pose) {
       for (const b of [a.body, a.head, ...a.limbs.flatMap((l) => [l.arm, l.wrist, l.thigh, l.shin, l.foot])])
         b.position.y = -250;
       continue;
     }
-    const { x, z, yaw } = location(a.path, time),
+    const { x, z, moving = true, distance = time * a.path.speed, seated = false, fall } = a.pose,
+      yaw = fall ? reactionYaw(a.pose.yaw, fall) : a.pose.yaw,
       sin = Math.sin(yaw),
       cos = Math.cos(yaw),
       scale = a.scale;
+    if (high && (fall || !forward || (x - camera.x) * forward.x + (z - camera.z) * forward.z > -12))
+      mask |= 1 << i;
     const elevation = ground?.(x, z) ?? 0;
     // Each foot samples its own support on hills. The existing flat maps
     // keep a constant sidewalk height and use zero for these corrections.
@@ -399,11 +534,6 @@ function animate(
       ground
         ? (ground(x + scale * (u * cos + v * sin), z + scale * (v * cos - u * sin)) - elevation) / scale
         : 0;
-    const grade = T.MathUtils.clamp(pavement(0, 0.5) - pavement(0, -0.5), -0.24, 0.24);
-    const stride = (1.24 + 0.083 * Math.cos(i)) * scale;
-    const phase = (time * a.path.speed) / stride + i * 0.39;
-    const sway = 0.016 * Math.sin(TAU * phase),
-      hip = 0.892 + 0.019 * Math.cos(2 * TAU * (phase - 0.226));
     const place = (bone: T.Bone, u: number, y: number, v: number, pitch: number, twist = 0, lean = 0) => {
       bone.position.set(
         x + scale * (u * cos + v * sin),
@@ -431,17 +561,57 @@ function animate(
       );
       shade.setMatrixAt(shadowIndex++, shadow);
     };
-    const twist = -0.081 * Math.cos(TAU * phase);
-    place(a.body, sway, hip, 0, 0.047, twist, -sway * 0.53);
-    place(a.head, sway, hip + 0.593, 0.031, 0.038, 0.107 * Math.sin(time * 0.86 + i));
+    if (fall) {
+      reactToCar(a, i, fall, place, patch, pavement);
+      continue;
+    }
+    const grade = T.MathUtils.clamp(pavement(0, 0.5) - pavement(0, -0.5), -0.24, 0.24);
+    const stride = (1.24 + 0.083 * Math.cos(i)) * scale;
+    const phase = moving ? distance / stride + i * 0.39 : 0.25;
+    const umbrella = !!a.canopy && atmosphere.rain.value > 0.42 && i % 4 !== 3 && !seated;
+    const browsing = !!a.phone && !umbrella && (seated || (!moving && i % 2 === 0) || i % 7 === 3);
+    const breath = high ? Math.sin(time * (1.45 + 0.27 * Math.cos(i)) + i * 1.8) : 0;
+    const sway = high && !moving ? 0.012 * Math.sin(i + time * 0.78) : 0.016 * Math.sin(TAU * phase),
+      hip = seated ? 0.446 / scale + 0.083 : 0.892 + 0.019 * Math.cos(2 * TAU * (phase - 0.226));
+    // Rotate the shoulders opposite the advancing leg. The head follows
+    // the neck with a smaller counter-rotation, or turns to the phone.
+    const twist = high
+      ? moving
+        ? -0.117 * Math.cos(TAU * phase - 0.22)
+        : 0.036 * breath
+      : -0.081 * Math.cos(TAU * phase);
+    const pitch = high
+      ? (seated ? 0.167 : moving ? 0.078 : 0.04) + 0.012 * breath + (browsing ? 0.049 : 0)
+      : 0.047;
+    const lean = high ? (moving ? 0.022 * Math.sin(TAU * phase + 0.15) : -sway * 1.6) : -sway * 0.53;
+    place(a.body, sway, hip, 0, pitch, twist, lean);
+    if (high) {
+      const glance = Math.sin(time * 0.7 + i * 2.34);
+      const gaze = browsing ? 0.26 : 0.083 * Math.sin(time * 1.12 + i) + 0.32 * glance ** 7;
+      place(
+        a.head,
+        sway - 0.59 * lean,
+        hip + 0.594 * Math.cos(pitch) + 0.004 * breath,
+        0.59 * Math.sin(pitch) + 0.009,
+        (browsing ? 0.46 : 0.036) + 0.018 * breath,
+        gaze + 0.19 * twist,
+        -lean * 0.7,
+      );
+    } else {
+      place(a.head, sway, hip + 0.593, 0.031, browsing ? 0.42 : 0.038, 0.107 * Math.sin(time * 0.86 + i));
+    }
     patch(a.body, 0.78, 1.03);
     for (const { s, thigh, shin, foot, arm, wrist } of a.limbs) {
       // Each shoe stays fixed on the pavement through stance. A cosine swing
       // lifts the heel, then an equal-length two-link solve flexes the knee.
       const t = (phase + (s === 1 ? 0.5 : 0)) % 1;
       const swing = Math.max(0, 2 * t - 1);
-      const rise = 0.088 * Math.sin(Math.PI * swing);
-      const v = (stride / scale) * (t < 0.5 ? 0.25 - t : -0.25 * Math.cos(Math.PI * swing));
+      const rise = moving ? 0.088 * Math.sin(Math.PI * swing) : 0;
+      const v = seated
+        ? 0.474
+        : moving
+          ? (stride / scale) * (t < 0.5 ? 0.25 - t : -0.25 * Math.cos(Math.PI * swing))
+          : 0.045 * s;
       const u = s * 0.09;
       const low = 0.084 + rise + pavement(u, v),
         dy = hip - low;
@@ -460,14 +630,41 @@ function animate(
         0,
         roll,
       );
-      place(foot, u, low, v, rise * 1.3 - 0.09 * swing * (1 - swing) - Math.atan(grade));
+      const toe = high
+        ? rise * (1.4 + 3 * Math.cos(Math.PI * swing))
+        : rise * 1.3 - 0.09 * swing * (1 - swing);
+      place(foot, u, low, v, toe - Math.atan(grade), high ? s * 0.082 : 0);
       patch(foot, 0.31, 0.46);
-      const swingAngle = Math.cos(TAU * t);
-      const elbow = ground ? 0.29 + 0.075 * Math.sin(i * 3.2) - 0.12 * swingAngle : 0.208;
-      const angle = -(0.239 + 0.032 * Math.sin(i)) * swingAngle - (ground ? 0.15 : 0.076);
-      const q = s * (a.w + 0.018) + sway;
-      const armY = hip + 0.489,
-        armZ = 0.021 - s * a.w * twist;
+      const swingAngle = high
+        ? moving
+          ? Math.cos(TAU * t - 0.24)
+          : 0.075 * Math.sin(time + i + s)
+        : Math.cos(TAU * t);
+      const holding = s === 1 && (umbrella || browsing);
+      const elbow = holding
+        ? umbrella
+          ? 1.5
+          : 1.93
+        : seated
+          ? 0.98
+          : high
+            ? 0.41 + 0.068 * Math.sin(i * 3.2) - 0.16 * swingAngle + 0.04 * breath
+            : ground
+              ? 0.29 + 0.075 * Math.sin(i * 3.2) - 0.12 * swingAngle
+              : 0.208;
+      const angle = holding
+        ? umbrella
+          ? -0.07
+          : 0.25
+        : seated
+          ? 0.53
+          : high
+            ? -(0.258 + 0.035 * Math.sin(i)) * swingAngle - 0.183 - 0.023 * breath
+            : -(0.239 + 0.032 * Math.sin(i)) * swingAngle - (ground ? 0.15 : 0.076);
+      const q = s * (a.w + (high ? 0.006 : 0.018)) + sway - (high ? 0.49 * lean : 0);
+      const armY = hip + (high ? 0.469 : 0.489) + (high ? s * a.w * lean + 0.003 * breath : 0),
+        armZ = (high ? 0.486 * Math.sin(pitch) : 0.021) - s * a.w * twist;
+      const inward = high ? -s * (holding ? (umbrella ? 0.16 : 0.43) : seated ? 0.27 : 0.19) : 0;
       place(arm, q, armY, armZ, -angle, 0, s * 0.086);
       place(
         wrist,
@@ -475,9 +672,20 @@ function animate(
         armY - 0.309 * Math.cos(angle),
         armZ + 0.309 * Math.sin(angle),
         -angle - elbow,
+        inward,
       );
+      if (holding) {
+        const accessory = umbrella ? a.canopy : a.phone;
+        const handY = armY - 0.309 * Math.cos(angle) - 0.307 * Math.cos(angle + elbow);
+        const reach = 0.307 * Math.sin(angle + elbow);
+        const handZ = armZ + 0.309 * Math.sin(angle) + reach * Math.cos(inward);
+        const handX = q + s * 0.026 + reach * Math.sin(inward);
+        if (accessory)
+          place(accessory, handX, handY, handZ, umbrella ? -0.13 : 0.37, -inward * 0.5, umbrella ? 0.11 : 0);
+      }
     }
   }
+  if (high) show(mask);
   shade.count = shadowIndex;
   shade.instanceMatrix.needsUpdate = true;
 }
@@ -488,28 +696,32 @@ function Pedestrians({
   ix,
   iz,
   strolls,
+  living = false,
   ground,
 }: {
   simulation: TrafficSimulation;
   ix: number;
   iz: number;
   strolls?: Stroll[];
+  living?: boolean;
   ground?: (x: number, z: number) => number;
 }) {
-  const crowd = useMemo(build, []);
+  const crowd = useMemo(() => buildCrowd(living), [living]);
   const paths = useMemo(() => strolls ?? sidewalks(ix, iz, simulation.grid), [ix, iz, simulation, strolls]);
-  useFrame(({ camera }) => animate(crowd, simulation.time, paths, camera.position, ground));
-  useEffect(
-    () => () => {
-      crowd.mesh.skeleton.dispose();
-      crowd.mesh.geometry.dispose();
-      crowd.mesh.material.dispose();
-      crowd.shade.material.dispose();
-      crowd.shade.geometry.dispose();
-      crowd.shade.dispose();
-    },
-    [crowd],
+  const forward = useMemo(() => new T.Vector3(), []);
+  useFrame(({ camera }) =>
+    animateCrowd(
+      crowd,
+      simulation.time,
+      paths,
+      camera.position,
+      ground,
+      living && preferences.quality === 'High'
+        ? forward.set(0, 0, -1).applyQuaternion(camera.quaternion)
+        : undefined,
+    ),
   );
+  useEffect(() => crowd.dispose, [crowd]);
   return (
     <group name="Pedestrians" position-y={strolls ? -0.136 : 0}>
       <primitive object={crowd.mesh} />

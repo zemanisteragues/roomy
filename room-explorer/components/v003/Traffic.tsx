@@ -6,6 +6,7 @@ import { type Parked } from '../../lib/v003/district';
 import { type TrafficSimulation } from '../../lib/v003/traffic';
 import { type TrafficCar, vehicle } from '../../lib/v002/traffic';
 import { build, wheelGeometry, type Style } from './vehicles/model';
+import { serviceVehicle } from './vehicles/service';
 import { paintMaterial, pi, sides } from './vehicles/panels';
 import Signals from './vehicles/Signals';
 import { trafficLenses } from '../v006/vehicle/lights';
@@ -13,7 +14,8 @@ import { trafficLenses } from '../v006/vehicle/lights';
 const palette = [
   0x363c46, 0xd9d7cc, 0xebad33, 0x32485d, 0xe2dfd1, 0x753134, 0x21252b, 0xa7a7a4, 0x435555, 0xedece6,
 ].map((c) => new T.Color(c));
-const styles: Style[] = ['sedan', 'estate', 'taxi', 'van', 'sport'];
+type Body = Style | 'bus' | 'truck';
+const styles: Body[] = ['sedan', 'estate', 'taxi', 'van', 'sport', 'bus', 'truck'];
 const brake = new T.MeshBasicMaterial({ color: new T.Color(2.49, 0.045, 0.008), side: T.DoubleSide });
 function contactShadow() {
   const g = new T.PlaneGeometry(2, 2, 12, 16).rotateX(-pi / 2);
@@ -58,7 +60,7 @@ function plate() {
   );
   return mesh;
 }
-export function makeFleet(player = false, boston = false) {
+export function makeFleet(player = false, boston = false, living = false) {
   const root = new T.Group();
   const paint = paintMaterial();
   const capacity = player ? 1 : 224;
@@ -73,8 +75,16 @@ export function makeFleet(player = false, boston = false) {
     return mesh;
   }
   const batches = new Map<string, ReturnType<typeof garage>>();
-  function garage(style: Style, far: boolean) {
-    const model = build(style, far);
+  const indicators = living
+    ? batch(
+        new T.BoxGeometry(0.192, 0.073, 0.084),
+        new T.MeshBasicMaterial({ color: new T.Color(4.3, 0.84, 0.045), toneMapped: false }),
+        capacity * 2,
+      )
+    : null;
+  function garage(style: Body, far: boolean) {
+    const model =
+      style === 'bus' || style === 'truck' ? serviceVehicle(style === 'bus', far) : build(style, far);
     const shell = batch(model.shell, paint);
     shell.castShadow = !far;
     shell.receiveShadow = true;
@@ -84,6 +94,7 @@ export function makeFleet(player = false, boston = false) {
   }
   for (const style of styles) {
     if ((style === 'sport') !== player) continue;
+    if ((style === 'bus' || style === 'truck') && !living) continue;
     batches.set(style, garage(style, false));
     if (!player) batches.set(style + '-far', garage(style, true));
   }
@@ -114,9 +125,27 @@ export function makeFleet(player = false, boston = false) {
   let travelled = 0,
     steer = 0,
     speed = 0;
-  function draw(style: Style, far: boolean, colour: T.Color, progress: number, stopping: boolean) {
+  function draw(
+    style: Body,
+    far: boolean,
+    colour: T.Color,
+    progress: number,
+    stopping: boolean,
+    signal = 0,
+    parked = false,
+  ) {
     const { shell, lamps, model } = batches.get(far ? style + '-far' : style)!;
-    lenses?.draw(mx, model, stopping);
+    if (!parked) lenses?.draw(mx, model, stopping);
+    if (indicators && signal) {
+      for (const end of sides) {
+        local.makeTranslation(
+          model.w * 0.826 * signal,
+          (end > 0 ? model.tailY : model.headY) + 0.035,
+          end * (model.l + 0.092),
+        );
+        indicators.setMatrixAt(indicators.count++, local.premultiply(mx));
+      }
+    }
     shell.setColorAt(shell.count, colour);
     shell.setMatrixAt(shell.count++, mx);
     if (stopping) lamps.setMatrixAt(lamps.count++, mx);
@@ -164,6 +193,8 @@ export function makeFleet(player = false, boston = false) {
     parking: Parked[],
     moving: TrafficCar[],
     ground?: (x: number, z: number) => number,
+    deck?: (x: number, z: number) => number,
+    seconds = 0,
   ) {
     start();
     frustum.setFromProjectionMatrix(
@@ -172,19 +203,30 @@ export function makeFleet(player = false, boston = false) {
     function show(c: Parked, drive?: TrafficCar) {
       const d2 = (c.x - camera.position.x) ** 2 + (c.z - camera.position.z) ** 2;
       if (d2 > 152 * 152 || contact.count >= capacity) return;
-      const y = ground?.(c.x, c.z) ?? 0;
+      const surface = drive?.elevated && deck ? deck : ground;
+      const y = surface?.(c.x, c.z) ?? 0;
       sphere.center.set(c.x, y + 0.9, c.z);
       if (d2 > 36 * 36 && !frustum.intersectsSphere(sphere)) return;
       const v = vehicle(c.variant);
-      const style = v.body === 'suv' ? 'estate' : v.body;
-      if (ground) {
+      const style = drive?.service ?? (v.body === 'suv' ? 'estate' : v.body);
+      if (surface) {
         const a = Math.sin(c.yaw),
           b = Math.cos(c.yaw);
-        const pitch = Math.atan((ground(c.x - a, c.z - b) - ground(c.x + a, c.z + b)) / 2);
-        const roll = Math.atan((ground(c.x + b, c.z - a) - ground(c.x - b, c.z + a)) / 2);
+        const pitch = Math.atan((surface(c.x - a, c.z - b) - surface(c.x + a, c.z + b)) / 2);
+        const roll = Math.atan((surface(c.x + b, c.z - a) - surface(c.x - b, c.z + a)) / 2);
         mx.makeRotationFromEuler(euler.set(pitch, c.yaw, roll, 'YXZ')).setPosition(c.x, y + 0.012, c.z);
       } else mx.makeRotationY(c.yaw).setPosition(c.x, 0.004, c.z);
-      draw(style, d2 > 32 * 32, palette[c.variant], drive?.progress ?? 0, drive?.braking ?? false);
+      const blink = (seconds + c.variant * 0.13) % 0.8 < 0.4;
+      const parked = drive !== undefined && 'parkedUntil' in drive && drive.parkedUntil !== undefined;
+      draw(
+        style,
+        d2 > 32 * 32,
+        palette[c.variant],
+        drive?.progress ?? 0,
+        drive?.braking ?? false,
+        blink ? drive?.indicator : 0,
+        parked,
+      );
     }
     for (const c of moving) show(c, c);
     for (const c of parking) show(c);
@@ -211,6 +253,7 @@ export function makeFleet(player = false, boston = false) {
       m.dispose();
     }
     lenses?.mesh.material.dispose();
+    indicators?.material.dispose();
     paint.dispose();
     contact.material.dispose();
     simple.material.dispose();

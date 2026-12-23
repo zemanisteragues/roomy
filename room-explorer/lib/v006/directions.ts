@@ -26,7 +26,13 @@ function network(city: City) {
 
   for (const street of city.streets) {
     const width = city.roadWidth(street.name);
-    if (width < 4 || /\b(private|ramp|tunnel|interstate|expressway|footway|path)\b/i.test(street.name))
+    // Highway hints can join the street network only through shared
+    // survey endpoints. A visual crossing under the deck isn't a turn.
+    const highway = city.v007 && /^Interstate 93 (North|South)$/.test(street.name);
+    if (
+      width < 4 ||
+      (!highway && /\b(private|ramp|tunnel|interstate|expressway|footway|path)\b/i.test(street.name))
+    )
       continue;
     const segments: Edge[] = [];
     edges.set(street, segments);
@@ -90,7 +96,7 @@ function network(city: City) {
     }
   }
 
-  function snap([x, z]: Point) {
+  function snap([x, z]: Point, upper = false, component: number | null = main) {
     if (!city.onLand(x, z)) return;
     // A player can be off road in a park. Limit the reach of a hint so that
     // distant islands don't snap all the way across the harbor.
@@ -98,8 +104,9 @@ function network(city: City) {
     let best = radius ** 2,
       found: Snap | undefined;
     for (const street of city.nearStreets(x, z, radius)) {
+      if (city.decks && upper !== (street.id === city.decks.id)) continue;
       for (const edge of edges.get(street) ?? []) {
-        if (edge.a.component !== main) continue;
+        if (component !== null && edge.a.component !== component) continue;
         const [u, v] = edge.a.p;
         const dx = edge.b.p[0] - u,
           dz = edge.b.p[1] - v;
@@ -166,11 +173,27 @@ export function directions(city: City): (from: Point, to: Point) => Point[] {
   return (from, to) => {
     if (!goal || goal[0] !== to[0] || goal[1] !== to[1]) {
       goal = [...to];
-      end = snap(to);
+      // A home across the harbor may still have a local road network.
+      // Prefer the largest network for downtown and reject tiny broken
+      // spans there. Fall back to local roads only on isolated shores.
+      end = snap(to) ?? (city.v007 ? snap(to, false, null) : undefined);
       if (end) routeTo(nodes.values(), end);
     }
-    const start = snap(from);
-    if (!start || !end) return [];
+    if (!end) return [];
+    const above = city.decks?.upper && !!city.decks.project(...from);
+    let start = snap(from, above, end.edge.a.component);
+    if (!start && city.v007) {
+      // A disconnected driveway at the destination need not prevent a
+      // hint along another nearby road on that same shore.
+      const local = snap(from, above, null);
+      const alternate = local && snap(to, false, local.edge.a.component);
+      if (alternate) {
+        routeTo(nodes.values(), alternate);
+        end = alternate;
+        start = local;
+      }
+    }
+    if (!start) return [];
     const points: Point[] = [];
     function add([x, z]: Point) {
       const previous = points.at(-1);

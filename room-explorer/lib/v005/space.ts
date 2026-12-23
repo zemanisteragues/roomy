@@ -12,12 +12,14 @@ export function createSpace(
     bounds,
     streets,
     roadWidth,
+    openShore,
   }: {
     buildings: Building[];
     land: Point[][];
     streets: { path: Point[]; name: string }[];
     bounds: { left: number; right: number; top: number; bottom: number };
     roadWidth: (name: string) => number;
+    openShore?: boolean;
   },
   fixtures: Prop[] = [],
   ground?: (x: number, z: number) => number,
@@ -33,7 +35,7 @@ export function createSpace(
         b = path[(i + 1) % path.length],
         edge: Edge = [a, b];
       if (length(a, b) < 0.001) continue;
-      walls.add(edge, edge);
+      if (!coast || !openShore) walls.add(edge, edge);
       if (!coast) continue;
       const end = Math.floor(Math.max(a[1], b[1]) / cell);
       for (let row = Math.floor(Math.min(a[1], b[1]) / cell); row <= end; row++) {
@@ -43,6 +45,17 @@ export function createSpace(
     }
   }
   for (const p of land) ring(p, true);
+  // Keep the survey boundary solid even where the clipped shoreline
+  // coincides with it. Walkers always use the original land rings.
+  if (openShore) {
+    const { left, right, top, bottom } = bounds;
+    ring([
+      [left, top],
+      [right, top],
+      [right, bottom],
+      [left, bottom],
+    ]);
+  }
   for (const b of buildings) {
     lots.add(b, b.path);
     ring(b.path);

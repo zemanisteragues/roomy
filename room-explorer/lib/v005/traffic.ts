@@ -138,6 +138,7 @@ export class TrafficSimulation extends StreamingTraffic {
     props(x: number, z: number): { x: number; z: number; r: number }[];
   };
   readonly pedestrians?: PedestrianClearance;
+  readonly separate?: (c: TrafficCar) => boolean;
   blocksStep(p: Point) {
     return this.blocked(...p, 0.25) || !!this.pedestrians?.blocksFoot(p);
   }

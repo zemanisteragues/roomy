@@ -5,11 +5,23 @@ import { createSpace } from '../v005/space';
 import { generateFixtures, type Fixture } from '../../components/v006/ground/fixtures';
 import { elevation, type Height } from './terrain';
 import { directions } from './directions';
+import { extended, district } from '../v007/extent';
+import { streetLife, type Installation } from '../v007/streetLife';
+import { signalPosts } from '../v007/traffic';
+import { cutAndCover, interchange, sidewalks, type Decks, type Tunnel } from '../v007/roads';
 import { BostonTraffic } from './traffic';
 
 export type Street = Campus['streets'][number];
 type BostonData = Pick<Campus, 'buildings' | 'streets' | 'land' | 'bounds'> & { bridges: string[] };
 export type City = Campus & {
+  v007?: boolean;
+  v008?: boolean;
+  runtime?: import('../v008/runtime').Runtime;
+  installations?: Installation[];
+  decks?: Decks;
+  tunnel?: Tunnel;
+  pavement?: Height;
+  posts?: import('../v007/traffic').SignalPost[];
   bridges: string[];
   route: (from: Point, to: Point) => Point[];
   ground: Height;
@@ -58,21 +70,21 @@ function region([x, z]: Point) {
   return 'Dorchester';
 }
 
-export function makeCity(data: BostonData, buffer: ArrayBuffer): City {
+export function makeCity(
+  data: BostonData,
+  buffer: ArrayBuffer | Int16Array,
+  v007 = false,
+  runtime?: City['runtime'],
+): City {
   const ground = elevation(data.bounds, buffer);
   const roadWidth = (name: string) =>
     /alley|passage|court$|\sct$/i.test(name) ? 4.2 : columbia.roadWidth(name);
-  const space = createSpace({ ...data, roadWidth }, [], ground);
-  const {
-    nearestStreet,
-    walkable,
-    blocked,
-    obstructed,
-    visible,
-    terrain,
-    onLand,
-    campusFronts: fronts,
-  } = space;
+  const tunnel = v007 ? cutAndCover(data.streets, data.bounds, buffer) : undefined;
+  const decks = v007 ? interchange(data.streets, ground) : undefined;
+  if (decks) data = { ...data, streets: data.streets.map((s) => (s.id === decks.id ? decks.street : s)) };
+  const low = decks ? data.streets.flatMap((s) => (s.id === decks.id ? decks.paved : [s])) : data.streets;
+  const space = createSpace({ ...data, streets: low, roadWidth, openShore: !!runtime }, [], ground);
+  const { nearestStreet, walkable, blocked, obstructed, visible, onLand, campusFronts: fronts } = space;
   const stops: Stop[] = [
     { name: 'Beacon Hill', description: 'Beacon Street · Downhill', pos: [-2258, -4777.45], yaw: -1.874 },
     {
@@ -101,22 +113,66 @@ export function makeCity(data: BostonData, buffer: ArrayBuffer): City {
     },
     { name: 'Fort Point', description: 'Congress Street bridge', pos: [-1086, -4234.8], yaw: 2.068 },
   ];
+  if (v007) {
+    stops[1] = {
+      name: 'Back Bay',
+      description: 'Newbury and Exeter · Shopping district',
+      pos: [-3378.3, -4045.25],
+      yaw: -1.918,
+    };
+  }
+  if (decks) {
+    const point = decks.at(305, 1.7);
+    stops.push(
+      {
+        name: 'I-93 North',
+        description: 'Elevated highway · Over Frontage Road',
+        pos: point,
+        yaw: heading(point, decks.at(328, 1.7)),
+      },
+      { name: 'Underpass', description: 'Frontage Road · Below I-93', pos: [-1899.2, -3231.4], yaw: 0.284 },
+    );
+  }
+  if (tunnel) {
+    const point = tunnel.at(60, 1.55);
+    stops.push({
+      name: 'Tunnel',
+      description: 'I-93 South · Cut and cover',
+      pos: point,
+      yaw: heading(point, tunnel.at(139, 1.55)),
+    });
+    space.register(tunnel.walls);
+  }
+  if (v007 && data.bounds.right >= 3200) stops.push(...extended);
+  const neighborhood = (p: Point) => (v007 ? district(p) : undefined) ?? region(p);
   let find: ReturnType<typeof directions> | undefined;
   const city: City = {
     route: (from, to) => (find ??= directions(city))(from, to),
     ...data,
+    v007,
+    v008: !!runtime,
+    runtime,
+    tunnel,
+    decks,
     ground,
     roadWidth,
     walkable,
     blocked,
-    obstructed,
-    visible,
-    terrain,
+    // A pier or a lamp on the lower street must not pull an elevated
+    // chase camera through the car or block stepping out on top.
+    obstructed: decks
+      ? (x, z, r) => (decks.upper && decks.over(x, z) ? false : obstructed(x, z, r))
+      : obstructed,
+    visible: decks
+      ? (a, b) =>
+          decks.upper && decks.over(...a) && decks.over(...b) && length(a, b) < 4 ? true : visible(a, b)
+      : visible,
+    terrain: decks?.bind(space) ?? space.terrain,
     onLand,
     fronts,
     nearestStreet,
     clearOfRoad: space.clearOfRoad,
-    region,
+    region: neighborhood,
     nearBuildings: index(data.buildings),
     nearStreets: index(data.streets),
     trees: [],
@@ -125,21 +181,47 @@ export function makeCity(data: BostonData, buffer: ArrayBuffer): City {
     traffic: () => new BostonTraffic(city),
     homes: (plans) => [...demos(plans), ...columbia.homes(plans)].filter((h) => fronts.has(h.buildingId)),
     offRoad(p) {
+      if (decks?.upper && decks.project(...p)) return false;
       const { road, distance } = nearestStreet(p);
       return !road || distance > road.width / 2;
     },
     yaw(p) {
+      const level = decks?.project(...p);
+      if (decks?.upper && level) return heading(decks.at(level.d), decks.at(level.d + 3));
       const { road } = nearestStreet(p);
       return road ? heading(road.a, road.b) : 0;
     },
     areaName(p) {
-      const spot = stops.find((s) => length(s.pos, p) < 16);
+      if (decks?.upper && decks.project(...p)) return decks.street.name;
+      const spot = v007
+        ? stops
+            .filter((s) => s.name !== 'I-93 North' && length(s.pos, p) < 16)
+            .sort((a, b) => length(a.pos, p) - length(b.pos, p))[0]
+        : stops.find((s) => length(s.pos, p) < 16);
       if (spot) return spot.name;
       const { road, distance } = nearestStreet(p);
-      return road && distance < 22 ? road.name : region(p);
+      return road && distance < 22 ? road.name : neighborhood(p);
     },
   };
   city.trees = generateFixtures(city);
+  if (decks)
+    city.trees = city.trees.filter(
+      (t) => !decks.project(t.x, t.z) && !decks.piers.some((c) => (t.x - c.x) ** 2 + (t.z - c.z) ** 2 < 4),
+    );
   space.register(city.trees);
+  if (v007) {
+    stops.push({
+      name: 'Harbor bench',
+      description: 'Take a seat · HarborWalk',
+      pos: [436.2, -60.15],
+      yaw: -1.729,
+    });
+    city.pavement = sidewalks(city);
+    decks?.setPavement(city.pavement);
+    city.posts = signalPosts(city);
+    space.register(city.posts);
+    city.installations = streetLife(city);
+    space.register(city.installations.flatMap((site) => site.footprint));
+  }
   return city;
 }

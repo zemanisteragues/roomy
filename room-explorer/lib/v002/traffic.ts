@@ -24,6 +24,9 @@ export function vehicle(variant: number) {
 }
 
 export type TrafficCar = {
+  elevated?: boolean;
+  indicator?: number;
+  service?: 'bus' | 'truck';
   street: Street;
   variant: number;
   length: number;

@@ -1,10 +1,21 @@
+import { withImpacts } from '../v007/pedestrianImpact';
+import { crossingWalker, signals } from '../v007/traffic';
+import type { TrafficCar } from '../v002/traffic';
 import type { City, Street } from './city';
 import type { Stroll } from '../../components/v003/Pedestrians';
 import type { Point } from '../navigation';
-import { besideCar, passingDistance, type Vehicle } from './clearance';
+import { besideCar, passingDistance, type Person, type Vehicle } from './clearance';
 
-type Walker = Stroll & {
-  step(time: number, dt: number, player: Point | null, car: Vehicle | null): ReturnType<Stroll['at']>;
+export type Walker = Stroll & {
+  strike?: Person['strike'];
+  hold?(time: number, dt: number): void;
+  step(
+    time: number,
+    dt: number,
+    player: Point | null,
+    car: Vehicle | null,
+    crossings?: Stroll[],
+  ): ReturnType<Stroll['at']>;
 };
 
 // Use one clock per walker. The renderer may query the same pose several
@@ -46,12 +57,27 @@ function walker(
     at(time) {
       return time === stamp ? current : sample(position(time), 0);
     },
-    step(time, dt, player, car) {
+    hold(time, dt) {
+      // Pause only this path's phase, not the crossing signal clock.
+      phase = (phase + span - speed * dt) % span;
+      stamp = time;
+    },
+    step(time, dt, player, car, crossings) {
       const t = position(time);
       const p = sample(t, 0);
       // Skip avoidance for distant walkers. Entering a new tile or
       // returning after fast travel resumes the same survey path.
-      const ref = player ?? car!.p;
+      let neighbor: Point | undefined;
+      if (crossings?.length) {
+        for (const path of crossings) {
+          const other = path.at(time);
+          if ((other.x - p.x) ** 2 + (other.z - p.z) ** 2 < 2.5 ** 2) {
+            neighbor = [other.x, other.z];
+            break;
+          }
+        }
+      }
+      const ref = neighbor ?? player ?? car?.p ?? origin;
       if (
         !shift &&
         (p.x - ref[0]) ** 2 + (p.z - ref[1]) ** 2 > 10 ** 2 &&
@@ -70,7 +96,11 @@ function walker(
         if (Math.abs(u * dx + v * dz) >= reach || Math.abs(cross) >= width) return 0;
         return cross > 0.46 ? Math.max(-0.56, cross - width) : cross + width;
       }
-      const goal = (car && offset(car.p, 6, 1.88)) || (player && offset(player, 3.4, 0.94)) || 0;
+      const goal =
+        (car && offset(car.p, 6, 1.88)) ||
+        (player && offset(player, 3.4, 0.94)) ||
+        (neighbor && offset(neighbor, 2.4, 0.87)) ||
+        0;
       const stride = 1.45 * dt;
       const lateral = shift + Math.max(-stride, Math.min(stride, goal - shift));
       const blocked = (q: typeof p) =>
@@ -150,15 +180,36 @@ function trace(city: City, { id, path, name }: Street) {
         }
       }
       if (run < 8) continue;
-      routes.push(walker(city, id + '-' + k + '-' + d, at(best), dx, dz, side, run, ox));
+      const uid = id + '-' + k + '-' + d;
+      routes.push(walker(city, uid, at(best), dx, dz, side, run, ox));
+      if (city.v007 && run >= 17 && Math.abs(Math.floor(oz + ox)) % 4 === 0) {
+        const group = [at(best)[0] - side * dz * 1.06, at(best)[1] + side * dx * 1.06] as Point;
+        let clear = true;
+        for (let u = 0; u <= run; u += 0.52) {
+          const p: Point = [group[0] + dx * u, group[1] + dz * u];
+          if (!city.walkable(p) || !city.clearOfRoad(...p, 0.75)) {
+            clear = false;
+            break;
+          }
+        }
+        if (clear) routes.push(walker(city, uid + '-pair', group, dx, dz, side, run, ox));
+      }
     }
   }
   return routes;
 }
 
-export function sidewalks(city: City) {
+export function sidewalks(city: City, fleet: TrafficCar[] = []) {
+  const junctions = city.v007 ? signals(city) : undefined;
   const cache = new WeakMap<Street, Walker[]>();
+  const seats: Walker[] = city.v007
+    ? city.trees.filter(occupied).map(({ x, z, yaw }) => {
+        const pose = { x, z, yaw, seated: true, moving: false };
+        return { id: 'seat-' + x + '-' + z, speed: 0, at: () => pose, step: () => pose };
+      })
+    : [];
   const routes: Walker[] = [];
+  const crossings: Walker[] = [];
   let px = Infinity,
     pz = Infinity;
   function update(x: number, z: number) {
@@ -166,17 +217,37 @@ export function sidewalks(city: City) {
     px = x;
     pz = z;
     routes.length = 0;
+    crossings.length = 0;
+    for (const seat of seats) {
+      const p = seat.at(0);
+      if ((p.x - x) ** 2 + (p.z - z) ** 2 < 170 ** 2) routes.push(seat);
+    }
     for (const street of city.nearStreets(x, z, 180)) {
       let paths = cache.get(street);
       if (!paths) {
         paths = trace(city, street);
+        const ends = junctions?.get(street);
+        if (ends)
+          for (const arm of [ends.start, ends.end]) {
+            if (!arm || !arm.incoming) continue;
+            const crossing = crossingWalker(city, arm, fleet);
+            if (crossing) paths.push(crossing);
+          }
+        if (city.v007) paths = paths.map((p) => withImpacts(p, city, fleet));
         cache.set(street, paths);
       }
       for (const path of paths) {
         const p = path.at(0);
-        if ((p.x - x) ** 2 + (p.z - z) ** 2 < 210 ** 2) routes.push(path);
+        if ((p.x - x) ** 2 + (p.z - z) ** 2 < 210 ** 2) {
+          routes.push(path);
+          if (path.id.startsWith('cross-')) crossings.push(path);
+        }
       }
     }
   }
-  return { routes, update };
+  return { routes, update, crossings };
+}
+
+export function occupied({ x, z, kind }: { x: number; z: number; kind: string }) {
+  return kind === 'bench' && Math.abs(Math.floor(x * 3 + z * 2)) % 3 === 0;
 }
