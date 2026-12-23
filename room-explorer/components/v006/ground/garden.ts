@@ -1,5 +1,6 @@
 import * as T from 'three';
 import type { City } from '../../../lib/v006/city';
+import ponds7 from '../../../public/v007/ponds.json';
 import ponds from '../../../public/v006/ponds.json';
 import { atmosphere } from '../../../lib/v006/atmosphere';
 import { seeded } from '../../v001/furniture/materials';
@@ -9,7 +10,7 @@ import { bench } from '../../v005/campus/ground/planting';
 import { water, sailboat } from '../../v005/campus/ground/harbor';
 import type { Fixture } from './fixtures';
 import { streetPlates } from './signs';
-import { groundCover, leavesMaterial, roundCrown } from './foliage';
+import { gardenLight, groundCover, leavesMaterial, roundCrown, settleWeather } from './foliage';
 import { halos, lanternMaterial, pools } from './lamps';
 
 function bridgePanel() {
@@ -24,7 +25,7 @@ function bridgePanel() {
   return m.finish();
 }
 
-function lantern() {
+export function lantern() {
   const post = new Model(),
     iron = 0x28302d,
     trim = 0x485150;
@@ -71,15 +72,15 @@ function grove() {
 export function garden(city: City, images: T.Texture[]) {
   const [, , , , , , bark, normal, leaf, mask] = images;
   const { canopy, sheet } = leaves(leaf, mask);
-  const cover = groundCover(city, sheet);
+  const cover = groundCover(city, sheet, canopy);
   const wood = new T.MeshStandardMaterial({ map: bark, normalMap: normal, roughness: 1, vertexColors: true });
-  const foliage = leavesMaterial(canopy);
+  const foliage = leavesMaterial(canopy, false, city.v007);
   const metal = new T.MeshStandardMaterial({ vertexColors: true, roughness: 0.64, metalness: 0.18 });
   const maple = growTrees().map((m) => {
     m.litter.dispose();
     return { trunk: instances(m.bark, wood, 512), crown: instances(roundCrown(m.crown), foliage, 512) };
   });
-  const distant = instances(roundCrown(grove()), leavesMaterial(canopy, true), 4096, false);
+  const distant = instances(roundCrown(grove()), leavesMaterial(canopy, true, city.v007), 4096, false);
   const stem = instances(
     new T.CylinderGeometry(0.08, 0.18, 5.2, 5).translate(0, 2.58, 0),
     new T.MeshLambertMaterial({ color: 0x43352d }),
@@ -117,18 +118,22 @@ export function garden(city: City, images: T.Texture[]) {
   }
   const plates = streetPlates(city);
   let px = Infinity,
-    pz = Infinity;
+    pz = Infinity,
+    high = false;
   const tint = new T.Color();
   function update({ x, z }: T.Vector3) {
+    if (city.v007) settleWeather(performance.now() * 0.001);
     const lit = atmosphere.night.value + atmosphere.dusk.value > 0.001;
     glow.visible = spill.mesh.visible = lit;
-    if ((px - x) ** 2 + (pz - z) ** 2 < 36) {
+    const detailed = !!city.v007 && gardenLight.detailed.value;
+    if (detailed === high && (px - x) ** 2 + (pz - z) ** 2 < 36) {
       if (lit && !lampsOn) spill.update(lamp.mesh, x, z);
       lampsOn = lit;
       return;
     }
     px = x;
     pz = z;
+    high = detailed;
     for (const m of meshes) m.count = 0;
     const markers: Fixture[] = [];
     const ix = Math.floor(x / cell),
@@ -166,6 +171,12 @@ export function garden(city: City, images: T.Texture[]) {
             if (autumn > 0.92) tint.setRGB(3.5, 0.58, 0.18);
             else if (autumn > 0.75) tint.setRGB(2.8, 1.25, 0.37);
             else tint.setRGB(0.62 + random() * 0.76, 1.05 + random() * 0.42, 1.04 + random() * 0.62);
+            if (city.v007) {
+              // Add cooler, deeper greens along streets and keep some
+              // stands of early red foliage around parks and open land.
+              if (autumn < 0.22) tint.setRGB(0.38 + autumn, 0.88, 0.87 + 1.13 * autumn);
+              else if (autumn > 0.925) tint.setRGB(3.24, 0.32, 0.21);
+            }
             tint.multiplyScalar(lum);
             if (d < 133 ** 2 && model.trunk.mesh.count < 512) {
               model.trunk.at(f.x, y - 0.09, f.z, yaw, radius, height, radius);
@@ -229,11 +240,62 @@ export function ocean(city: City, sky: T.Texture) {
       gl_FragColor = vec4(sea,1.);
     `,
     );
+  if (city.v007) {
+    Object.assign(sea.material.uniforms, gardenLight, { storm: atmosphere.rain });
+    sea.material.fragmentShader =
+      'uniform bool detailed; uniform vec3 sunlight; uniform float storm;\n' +
+      sea.material.fragmentShader
+        .replace(
+          'vec3 normal=normalize(vec3(ripple.x,1.,ripple.y));',
+          `
+      if (detailed) {
+        // Long swells, crossed wind waves and fine capillary ripples.
+        // Filter the pixel footprint before the waves reach the horizon.
+        vec2 span=fwidth(q);
+        float footprint=max(span.x,span.y);
+        float finer=1.-smoothstep(.036,.21,footprint);
+        float chop=1.-smoothstep(.23,1.25,footprint);
+        float swellA=cos(dot(q,vec2(.31,.82))+time*1.87+slow*2.7);
+        float swellB=cos(dot(q,vec2(.73,-.44))-time*1.54);
+        vec2 crests=vec2(.013,.045)*swellA+vec2(.017,-.012)*swellB;
+        vec2 wind=vec2(a-.5,b-.5)*.148*chop+turn*(vec2(c,d)-.5)*.143*finer;
+        ripple=(wind+crests*(1.-smoothstep(1.6,6.,footprint)))*(1.+storm*.53);
+      }
+      vec3 normal=normalize(vec3(ripple.x,1.,ripple.y));`,
+        )
+        .replace(
+          'gl_FragColor = vec4(sea,1.);',
+          `
+      if(detailed){
+        // Keep the reflection in the moving sun's plane. Use a wider,
+        // dimmer lobe as wind breaks up the surface. At night a cool
+        // moon path takes over from the last amber sunset.
+        float angle=clamp(dot(v,normal),0.,1.);
+        float facing=.023+.81*pow(1.-angle,5.);
+        vec3 reflectSky=mix(sky*vec3(.55,.71,.89),vec3(.36,.425,.485),cloud);
+        reflectSky=mix(reflectSky,vec3(.68,.345,.195),dusk*(1.-cloud)*.81);
+        reflectSky=mix(reflectSky,vec3(.032,.052,.096),night);
+        vec3 deep=mix(vec3(.009,.043,.063),vec3(.024,.127,.118),slow*.72+.28*a);
+        deep*=1.-.87*night;
+        sea=mix(deep,reflectSky,facing);
+        vec3 halfRay=normalize(v+sunlight);
+        float shine=clamp(dot(halfRay,normal),0.,1.);
+        vec3 path=mix(vec3(1.,.91,.69),vec3(1.,.49,.19),dusk);
+        path=mix(path,vec3(.09,.165,.28),night);
+        float highlights=.29*pow(shine,84.)+2.32*pow(shine,510.-330.*storm);
+        sea+=path*highlights*(1.-.97*cloud);
+        float haze=max(mist*smoothstep(10.,186.,dist),smoothstep(85.,1080.,dist));
+        sea=mix(sea,horizonColor,haze);
+      }
+      gl_FragColor=vec4(sea,detailed ? .48 : 1.);
+      `,
+        );
+  }
   sea.position.set(-2200, 0, -2300);
-  sea.scale.setScalar(1.5);
+  sea.scale.setScalar(city.v007 ? 2.1 : 1.5);
   // Inland basins share the sea shader and clock, but their surfaces sit
   // at the surveyed rim. Keep the shoreline inside the collision polygon.
-  const lakes = ponds.map(({ ring, level }) => {
+  const lakes = (city.v007 ? ponds7 : ponds).map(({ ring, level }) => {
     const outline = new T.Shape(city.land[ring].map(([x, z]) => new T.Vector2(x, -z)));
     const lake = new T.Mesh(new T.ShapeGeometry(outline).rotateX(-Math.PI / 2), sea.material);
     lake.position.y = level;

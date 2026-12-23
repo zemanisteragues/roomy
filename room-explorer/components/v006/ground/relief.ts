@@ -1,34 +1,51 @@
 import * as T from 'three';
+import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
+import { curbs } from '../../v007/RoadCurbs';
+import { terrainStream, tileKey as cacheId } from '../../../lib/v008/streaming';
+import { preferences } from '../../../lib/v007/preferences';
+import { lawn, turfMask } from './lawn';
 import type { City } from '../../../lib/v006/city';
 import { paint, surface, tileSize, meadowNoise } from './paint';
 import type { Fixture } from './fixtures';
 
 const radius = 4,
   step = 2,
-  cells = tileSize / step;
-const cacheId = (i: number, k: number) => i * 10000 + k;
+  cells = tileSize / step,
+  halo = cells + 3;
 
 // Use exactly the same diagonal as city.ground, so axle contact remains
 // exact at any position even on steep slopes. Cross-tile central differences
 // make the normals identical on either side of every edge.
-export function patch(city: Pick<City, 'ground'>, x: number, z: number) {
+export function patch(city: Pick<City, 'ground'>, x: number, z: number, heights?: Float64Array) {
   const row = cells + 1,
     count = row * row;
   const position = new Float32Array(count * 3),
     normal = new Float32Array(count * 3),
     uv = new Float32Array(count * 2),
     index = new Uint16Array(cells * cells * 6);
+  // Share height reads between adjacent normals. One extra vertex around
+  // each edge keeps the exact stencil, even on the seams of streamed tiles.
+  if (heights) {
+    for (let j = 0; j < halo; j++)
+      for (let i = 0; i < halo; i++)
+        heights[i + j * halo] = city.ground(x + (i - 1) * step, z + (j - 1) * step);
+  }
   let cursor = 0;
   for (let j = 0; j <= cells; j++)
     for (let i = 0; i <= cells; i++) {
       const k = i + row * j,
         u = x + i * step,
         v = z + j * step;
-      const a = city.ground(u - step, v) - city.ground(u + step, v),
-        b = city.ground(u, v - step) - city.ground(u, v + step),
+      const cell = i + 1 + (j + 1) * halo,
+        a = heights
+          ? heights[cell - 1] - heights[cell + 1]
+          : city.ground(u - step, v) - city.ground(u + step, v),
+        b = heights
+          ? heights[cell - halo] - heights[cell + halo]
+          : city.ground(u, v - step) - city.ground(u, v + step),
         n = 1 / Math.sqrt(a * a + b * b + 4 * step * step);
       position[3 * k] = u;
-      position[3 * k + 1] = city.ground(u, v);
+      position[3 * k + 1] = heights ? heights[cell] : city.ground(u, v);
       position[3 * k + 2] = v;
       normal[3 * k] = a * n;
       normal[3 * k + 1] = 2 * step * n;
@@ -116,12 +133,30 @@ export function relief(city: City, images: T.Texture[]) {
         fixtures.get(id)!.push(f);
       }
   }
-  const tiles = new Map<number, { mesh: T.Mesh<T.BufferGeometry, T.MeshStandardMaterial>; ppm: number }>();
-  function drop(id: number) {
-    const t = tiles.get(id)!;
+  const heights = city.v008 ? new Float64Array(halo * halo) : undefined;
+  function build(i: number, j: number, ppm = 2) {
+    const u = i * tileSize,
+      v = j * tileSize;
+    const mask = paint(city, fixtures.get(cacheId(i, j)) ?? [], u, v, ppm);
+    const base = patch(city, u, v, heights);
+    const curb = city.v007 ? curbs(city, u, v, tileSize) : null;
+    const geometry = curb ? mergeGeometries([base, curb]) : base;
+    const mesh = new T.Mesh(geometry, surface(images, mask, turf, city.v007, city.v008));
+    mesh.receiveShadow = true;
+    return { mesh, ppm };
+  }
+  type Tile = ReturnType<typeof build>;
+  const tiles = new Map<number, Tile>();
+  const stream = city.v008 ? terrainStream(tileSize, radius, build, release) : undefined;
+  let grass: ReturnType<typeof lawn> | undefined;
+  function release(t: Tile) {
     t.mesh.geometry.dispose();
     t.mesh.material.map?.dispose();
     t.mesh.material.dispose();
+  }
+  function drop(id: number) {
+    const t = tiles.get(id)!;
+    release(t);
     root.remove(t.mesh);
     tiles.delete(id);
   }
@@ -143,13 +178,36 @@ export function relief(city: City, images: T.Texture[]) {
     cz = Infinity,
     px = Infinity,
     pz = Infinity;
-  function update({ x, z }: T.Vector3) {
-    if ((x - px) ** 2 + (z - pz) ** 2 < 16) return refine();
+  function update(position: T.Vector3) {
+    updateTiles(position);
+    if (!city.v007) return;
+    if (preferences.quality !== 'High') {
+      if (grass) grass.mesh.visible = false;
+      return;
+    }
+    if (!grass) {
+      const sample = turfMask();
+      grass = lawn(city.ground, (u, v) => {
+        const mask = tiles.get(cacheId(u, v))?.mesh.material.map;
+        return mask ? sample(mask) : undefined;
+      });
+      root.add(grass.mesh);
+    }
+    grass.mesh.visible = true;
+    grass.update(position);
+  }
+  function updateTiles({ x, z }: T.Vector3) {
+    const built = stream?.advance(x, z, pending.length > 0);
+    const a = stream?.x ?? Math.floor(x / tileSize),
+      b = stream?.z ?? Math.floor(z / tileSize);
+    // Finish an incoming strip even if the camera stopped just past a seam.
+    if ((!stream || (cx === a && cz === b)) && (x - px) ** 2 + (z - pz) ** 2 < 16) {
+      if (!built) refine();
+      return;
+    }
     pending.length = 0;
     px = x;
     pz = z;
-    const a = Math.floor(x / tileSize),
-      b = Math.floor(z / tileSize);
     if (cx !== a || cz !== b) {
       if (!Number.isFinite(cx)) {
         far.geometry.dispose();
@@ -191,17 +249,21 @@ export function relief(city: City, images: T.Texture[]) {
           if (t.ppm !== ppm) pending.push({ id, ppm, d });
           continue;
         }
-        const mask = paint(city, fixtures.get(id) ?? [], u, v, ppm);
-        const mesh = new T.Mesh(patch(city, u, v), surface(images, mask, turf));
-        mesh.receiveShadow = true;
-        root.add(mesh);
-        tiles.set(id, { mesh, ppm });
+        const tile = stream?.take(i, j) ?? build(i, j, ppm);
+        root.add(tile.mesh);
+        tiles.set(id, tile);
       }
     for (const id of old) drop(id);
     pending.sort((a, b) => b.d - a.d);
-    refine();
+    if (!built) refine();
   }
   function dispose() {
+    if (grass) {
+      root.remove(grass.mesh);
+      grass.dispose();
+      grass = undefined;
+    }
+    stream?.dispose();
     far.geometry.dispose();
     far.material.dispose();
     turf.dispose();

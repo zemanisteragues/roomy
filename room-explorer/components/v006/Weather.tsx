@@ -1,6 +1,8 @@
 'use client';
 
 import { useEffect, useMemo, useRef, type RefObject } from 'react';
+import { preferences } from '../../lib/v007/preferences';
+import { isCity } from '../../lib/v006/isCity';
 import { precipitation } from './precipitation';
 import { vault } from './sky';
 import { HDRLoader } from 'three/addons/loaders/HDRLoader.js';
@@ -20,7 +22,12 @@ export default function Weather({
   paused: RefObject<boolean>;
 }) {
   const hdr = useLoader(HDRLoader, '/v003/sky.hdr');
-  const falling = useMemo(() => precipitation(window.matchMedia('(pointer: coarse)').matches), []);
+  const modern = isCity(j.campus) && !!j.campus.v007;
+  const tunnel = isCity(j.campus) && !!j.campus.tunnel;
+  const falling = useMemo(
+    () => precipitation(window.matchMedia('(pointer: coarse)').matches, tunnel),
+    [tunnel],
+  );
   useEffect(
     () => () => {
       falling.mesh.geometry.dispose();
@@ -50,6 +57,8 @@ export default function Weather({
     [],
   );
   useFrame(({ scene, gl }, dt) => {
+    const fine = modern && preferences.quality === 'High';
+    dome.mesh.material.uniforms.fineSky.value = fine;
     const previous = sun.position.x;
     const brightness = atmosphere.night.value;
     const delta = Math.min(0.1, dt);
@@ -62,10 +71,15 @@ export default function Weather({
     const phase = ((h - 12) * Math.PI) / 12;
     sun.position.set(-70.71 * Math.sin(phase), Math.max(8, 59.4 * Math.cos(phase)) + 31 * night, 31);
     dome.direction.copy(sun.position).normalize();
-    sun.color.set(0xffdfba).lerp(colors.warm, dusk).lerp(colors.cool, cloud).lerp(colors.moon, night);
+    sun.color
+      .set(fine ? 0xffedcf : 0xffdfba)
+      .lerp(colors.warm, dusk)
+      .lerp(colors.cool, cloud)
+      .lerp(colors.moon, night);
     sun.intensity = (5.25 - 1.9 * dusk) * (1 - cloud * 0.93) * (1 - night) + 0.43 * night;
     if (sky.current && fill.current) {
       sky.current.intensity = (1.45 + 0.73 * cloud - 0.44 * dusk) * (1 - night) + 0.51 * night;
+      if (fine) sky.current.intensity *= 0.89 + 0.11 * night;
       sky.current.color.set(0xd6e6ff).lerp(colors.moon, night);
       sky.current.groundColor.set(0xd6bca0).lerp(colors.mist, cloud).lerp(colors.moon, night);
       fill.current.intensity = 0.23 - 0.16 * night;

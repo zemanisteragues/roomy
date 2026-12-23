@@ -1,21 +1,14 @@
 'use client';
 
-import { memo, useEffect, useMemo } from 'react';
+import { memo, useEffect, useMemo, useRef } from 'react';
 import { useFrame, useLoader } from '@react-three/fiber';
 import { HDRLoader } from 'three/addons/loaders/HDRLoader.js';
 import * as T from 'three';
 import type { City } from '../../lib/v006/city';
+import { streetMaps } from './ground/paint';
 import { relief } from './ground/relief';
 import { garden, ocean } from './ground/garden';
-
-const set = (id: string, channels: string[]) =>
-  channels.map((key) => '/v003/streets/' + id + '_' + key + '_1k.jpg');
-const scans = [
-  ...set('asphalt_02', ['diff', 'nor_gl', 'arm']),
-  ...set('concrete_pavement', ['diff', 'nor_gl', 'arm']),
-  ...set('trident_maple_bark', ['diff', 'nor_gl']),
-  ...set('island_tree_01_leaves', ['diff', 'alpha']),
-];
+import { gardenLight } from './ground/foliage';
 
 function create(city: City, images: T.Texture[], sky: T.Texture) {
   for (const [i, t] of images.slice(0, 8).entries()) {
@@ -47,12 +40,17 @@ function create(city: City, images: T.Texture[], sky: T.Texture) {
 }
 
 function Ground({ city }: { city: City }) {
-  const images = useLoader(T.TextureLoader, scans);
+  const images = useLoader(T.TextureLoader, streetMaps);
   const sky = useLoader(HDRLoader, '/v003/sky.hdr');
   const ground = useMemo(() => create(city, images, sky), [city, images, sky]);
+  const sun = useRef<T.Object3D | undefined>(undefined);
   useEffect(() => ground.dispose, [ground]);
-  useFrame(({ camera, clock }) => {
+  useFrame(({ camera, clock, scene }) => {
     for (let obj: T.Object3D | null = ground.root; obj; obj = obj.parent) if (!obj.visible) return;
+    if (city.v007 && gardenLight.detailed.value) {
+      if (!sun.current?.parent) sun.current = scene.getObjectByProperty('isSunLight', true);
+      if (sun.current) gardenLight.sunlight.value.copy(sun.current.position).normalize();
+    }
     ground.terrain.update(camera.position);
     ground.planting.update(camera.position);
     ground.harbor.update(clock.elapsedTime);

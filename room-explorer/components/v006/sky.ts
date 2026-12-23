@@ -11,6 +11,7 @@ export function vault(sky: T.Texture) {
       ...atmosphere,
       horizon: { value: haze },
       sunlight: { value: direction },
+      fineSky: { value: false },
       skyMap: { value: sky },
     },
     side: T.BackSide,
@@ -25,6 +26,7 @@ export function vault(sky: T.Texture) {
     fragmentShader: `
       #include <common>
       varying vec3 ray;
+      uniform bool fineSky;
       uniform sampler2D skyMap;
       uniform vec3 sunlight, horizon;
       uniform float night, cloud, fog, dusk;
@@ -45,10 +47,25 @@ export function vault(sky: T.Texture) {
         vec3 glow=mix(vec3(.90,.325,.12),vec3(.10,.155,.35),smoothstep(.02,.60,y));
         glow*=.58+.84*bank;
         glow+=vec3(1.,.52,.16)*pow(sun,20.)*.9;
+        if(fineSky){
+          // Keep the cloud edges from the HDR sky as the sun falls below them.
+          float vapor=smoothstep(.60,.98,gray/max(.03,hdr.b));
+          float altitude=smoothstep(.01,.49,y);
+          vec3 west=mix(vec3(1.14,.36,.13),vec3(.073,.113,.268),altitude);
+          vec3 litCloud=mix(vec3(.47,.245,.235),vec3(1.45,.577,.21),.22+.78*pow(sun,5.));
+          glow=mix(west,litCloud*(.6+.66*bank),vapor*.85);
+          glow+=vec3(1.9,.79,.31)*pow(sun,32.);
+          day*=mix(vec3(.72,.87,1.),vec3(1.),max(vapor,cloud));
+        }
         day=mix(day,glow,dusk*(1.-cloud));
         day+=vec3(7.,4.,1.45)*smoothstep(.99983,.99996,sun)*(1.-cloud);
         vec3 blue=mix(vec3(.026,.05,.109),vec3(.002,.005,.023),smoothstep(.0,.63,y));
         vec3 dark=blue*(.76+.88*bank) + vec3(.025,.027,.031)*cloud;
+        if(fineSky){
+          float bounce=(.2+.8*bank)*(.42+.58*cloud)*(1.-smoothstep(.0,.46,y));
+          dark+=vec3(.058,.024,.012)*bounce;
+          dark+=vec3(.021,.024,.036)*bank*pow(sun,9.);
+        }
         if(night>.02) {
           vec2 p=d.xz/(y+.54)*185.;
           float sparkle=smoothstep(.991,1.,stars(floor(p)))*(1.-smoothstep(.01,.21,length(fract(p)-.5)));

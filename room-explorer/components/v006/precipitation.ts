@@ -1,9 +1,10 @@
 import * as T from 'three';
+import { tunnelMask } from '../../lib/v007/roads';
 import { atmosphere } from '../../lib/v006/atmosphere';
 
 // A single draw for either rain or snow. Wrap the lattice around the
 // camera in world space so driving past a flake changes its apparent speed.
-export function precipitation(coarse: boolean) {
+export function precipitation(coarse: boolean, tunnel = false) {
   const geometry = new T.InstancedBufferGeometry();
   geometry.setAttribute(
     'position',
@@ -18,6 +19,7 @@ export function precipitation(coarse: boolean) {
     depthTest: true,
     uniforms: { ...atmosphere, elapsed: clock },
     vertexShader: `
+    ${tunnel ? tunnelMask : ''}
     uniform float elapsed, snow, rain;
     varying vec2 corner;
     varying float opacity;
@@ -36,6 +38,7 @@ export function precipitation(coarse: boolean) {
       float d=length(local);
       float edge=(1.-smoothstep(13.,18.,d))*(1.-smoothstep(6.,8.,abs(local.y)));
       opacity=edge*smoothstep(.65,2.65,d)*(rain+snow)*mix(.31,.83,flake)*(.58+.42*size);
+      ${tunnel ? 'if(local.y+cameraPosition.y<5.8)opacity*=1.-tunnelShade(local.xz+cameraPosition.xz);' : ''}
       corner=position.xy;
       // Streaks follow wind. Keep distant drops at sub-pixel width and
       // soften their edges without requiring a separate texture.
