@@ -1,6 +1,6 @@
 # Roam
 
-[Explore Boston in v006](http://127.0.0.1:3000/v006) · [UMass Boston in v005](http://127.0.0.1:3000/v005/umass) · [Explore on foot or by car in v005](http://127.0.0.1:3000/v005) · [Back Bay homes in v004](http://127.0.0.1:3000/v004) · [Free roam in v003](http://127.0.0.1:3000/v003) · [Explore Boston in v002](http://127.0.0.1:3000/v002) · [Object-based reconstruction](http://127.0.0.1:3000/v001) · [Original viewer](http://127.0.0.1:3000/)
+[Boston in v008](http://127.0.0.1:3000/v008) · [Living Boston in v007](http://127.0.0.1:3000/v007) · [Explore Boston in v006](http://127.0.0.1:3000/v006) · [UMass Boston in v005](http://127.0.0.1:3000/v005/umass) · [Explore on foot or by car in v005](http://127.0.0.1:3000/v005) · [Back Bay homes in v004](http://127.0.0.1:3000/v004) · [Free roam in v003](http://127.0.0.1:3000/v003) · [Explore Boston in v002](http://127.0.0.1:3000/v002) · [Object-based reconstruction](http://127.0.0.1:3000/v001) · [Original viewer](http://127.0.0.1:3000/)
 
 A local Next.js and React Three Fiber viewer for a photo-derived 3D room. Walk at eye level, drive a miniature rally car, or inspect and download the textured mesh. The Python service uses Depth Anything V2 Small and ONNX Runtime on the CPU.
 
@@ -23,6 +23,38 @@ npm run dev
 ```
 
 The last Python command prefetches the 27 MB checkpoint into `backend/models`. The first reconstruction also fetches it automatically if missing. The download is pinned to a revision and checked against a SHA-256 digest. Use `backend/requirements.txt` for compatible version ranges on platforms without the exact locked wheels.
+
+## Boston in v008
+
+[Open v008](http://127.0.0.1:3000/v008) or [start in the Daylight Suite](http://127.0.0.1:3000/v008?tour=demo-daylight). Press **Q** for graphics, choose a 60 or 120 FPS target and turn on **Show FPS and resolution**. Press **V** to drive, **W** to accelerate and **T** to try rain at night.
+
+v008 keeps the v007 Boston map and homes. It adds smoother camera movement between physics updates, advance loading of terrain, new asphalt shading and lighting from the room panorama. The browser uses WebAssembly SIMD for terrain decoding and can use WebGPU for room lighting. Both have fallbacks.
+
+Try the [new driving physics](docs/v008.md#driving-physics) at **Map → Places → Underpass**. Accelerate into a turn, tap **Shift** to slide and steer into the slide to catch it. Press **B** to compare the GT, sedan and SUV. Watch the [handbrake turn](screenshots/v008/handbrake.mp4) or the [jump down the embankment](screenshots/v008/embankment.mp4).
+
+To [try water entry](docs/v008.md#drive-into-the-bay), open **Map → Places → HarborWalk**. Press **V** and hold **W + D** to drive into the bay. Press **R** to recover immediately or wait 4.5 seconds for an automatic return to shore.
+
+[Watch a drive](screenshots/v008/drive.mp4) · [Night rain](screenshots/v008/rain.jpg) · [Apartment](screenshots/v008/apartment.jpg) · [Graphics settings](screenshots/v008/graphics.jpg) · [How it works and benchmarks](docs/v008.md)
+
+## Living Boston in v007
+
+Run `npm run dev` and open [v007](http://127.0.0.1:3000/v007). Explore the expanded [map](screenshots/v007/map.jpg), drive above and below I‑93, or open **B** for the garage and **C** for the driving cameras. Use **T** to see [Newbury Street in the rain](screenshots/v007/rain.jpg).
+
+While driving, hold **Shift** to use the handbrake, release it to recover grip and press **Space** for a regular stop. [Watch a turn in Beacon Hill](screenshots/v007/handbrake-turn.mp4) or compare the three vehicles in the [driving guide](docs/v007.md#driving-physics).
+
+On foot outside, press **C** to switch views, **X** to swap shoulders and scroll to adjust the [walking camera](screenshots/v007/walking-camera.mp4). When you drive, pedestrians can stumble or fall on contact and [resume walking](screenshots/v007/pedestrian-contact.mp4) once clear.
+
+Open **Graphics** beside the camera or press **Q** to select [Low, Medium or High](docs/v007.md#graphics-quality). Medium is the default. On [High](docs/v007.md#explore-on-high), compare [Back Bay at dusk](screenshots/v007/high-sunset.jpg) with [night traffic in the rain](screenshots/v007/high-night.jpg), or walk to the [corner windows](screenshots/v007/window-corner.jpg) in Daylight Suite. The [apartment windows](docs/v007.md#apartment-windows) show the simulated neighborhood on all three presets.
+
+[Full guide](docs/v007.md) · [Roads and crossings](docs/v007-roads.md) · [Cockpit](screenshots/v007/cockpit.jpg) · [Floor plan](screenshots/v007/floor-plan.jpg) · [Upload editor](screenshots/v007/upload.jpg)
+
+Open [Daylight Suite](http://127.0.0.1:3000/v007?tour=demo-daylight), click the scene to hide the cursor and look around, then walk into the [Gallery](screenshots/v007/gallery-doorway.jpg) with **WASD**. Press **Esc** for [settings](screenshots/v007/pause-menu.jpg) or **L** to use the cursor. Press **P** for the floor plan or **Exit** to [take the elevator](docs/v007.md#walking-and-the-elevator) to the street. For your own home, select **Add home**, choose a building, upload a plan image, place room pins and attach one stitched 360° panorama or selected video frame per room. Confirm the suggested outlines or trace a correction, then enter the full drawing width to calibrate the room sizes. **Map → Homes → Edit rooms** lets you add or replace captures later.
+
+[Compare Flat 1 and Flat 2](screenshots/v007/interiors/apartments.jpg) or [compare the built-in apartments](screenshots/v007/interiors/demos.jpg). [Harbor Point](http://127.0.0.1:3000/v007?tour=demo-harbor) has its own living and dining space, corner windows and a separate bedroom. [Daylight Suite](http://127.0.0.1:3000/v007?tour=demo-daylight) has a furnished sunroom based on its floor drawing. See [how the finishes are chosen](docs/v007.md#interior-finishes).
+
+Watch the [Flat 2 walkthrough](screenshots/v007/flat2-walk.mp4) or [import the studio](samples/v007/flat2/README.md) from its Insta360 X4 clips and estimated floor plan with `ROAM_TEST_UPLOAD=1 npm run test:v007:flat2`.
+
+Try the [Insta360 X4 apartment test](samples/v007/README.md) with the included clips and [estimated layout](screenshots/v007/flat-plan.jpg). With the app running, `ROAM_TEST_UPLOAD=1 npm run test:v007:flat` saves a two-room demo in the local library and prints a link to enter it.
 
 ## Boston in v006
 
@@ -47,7 +79,7 @@ Run `npm run test:v006` with the app running for the desktop and phone browser c
 
 ### Proposed Insta360 video walkthroughs
 
-The [Insta360 video proposal](docs/insta360-video.md) covers how to record a room, combine detections from different viewpoints and compare the result with a single panorama. Video imports are planned for a future release.
+The [Insta360 video proposal](docs/insta360-video.md) covers how to record a room, combine detections from different viewpoints and compare the result with a single panorama. v007 can reconstruct a selected video frame. Combining multiple camera views remains experimental.
 
 ## Boston in v005
 
@@ -75,7 +107,7 @@ Open [UMass Boston](http://127.0.0.1:3000/v005/umass) directly, or press **M** a
 
 The six lettered stops take you to the Campus Center, JFK Library, HarborWalk, University Drive, the campus quad or Harbor Point. Tap elsewhere on land and choose **Explore here**. Use **V** to drive or park. Traffic follows the curved University Drive loop. Manual driving works on open ground and stops at walls and the shoreline. The campus uses **Go to door** for direct travel to an entrance. Walk forward into the door or use **Fast travel** to go inside immediately.
 
-**Harbor Point demo** reuses the Daylight Suite panorama to demonstrate a third-floor apartment. It is an example, with no claim about the building's interior or rental availability. Use **Add home** on the campus map to attach your own stitched 360° photo. The app filters the shared local library by the selected area's building IDs.
+**Harbor Point demo** in v005 and v006 reuses the Daylight Suite panorama to demonstrate a third-floor apartment. It is an example, with no claim about the building's interior or rental availability. Use **Add home** on the campus map to attach your own stitched 360° photo. The app filters the shared local library by the selected area's building IDs.
 
 See [campus map sources and approximations](docs/v005-campus.md). Run `npm run prepare:umass` to refresh the extract, `npm run test:umass` to exercise the area switch, touch controls, driving and apartment access in Chrome, and `npm run walkthrough:umass` to record a tour with FFmpeg.
 
