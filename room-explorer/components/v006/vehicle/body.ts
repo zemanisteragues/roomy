@@ -1,4 +1,5 @@
 import * as T from 'three';
+import type { Vehicle } from '../../../lib/v007/vehicle';
 import {
   Parts,
   paint,
@@ -138,15 +139,20 @@ function shell(p: Parts) {
   p.box(rubber, [0, 0.386, 0], [1.33, 0.406, 3.68]);
 }
 
-function cabin(p: Parts) {
+function cabin(p: Parts, vehicle: Vehicle) {
+  const utility = vehicle === 'suv',
+    sedan = vehicle === 'sedan';
+  const height = utility ? 1.674 : sedan ? 1.478 : 1.386;
+  const span = utility ? 1.405 : sedan ? 0.915 : 0.575;
+  const rearEdge = utility ? 1.816 : sedan ? 1.607 : 1.767;
   // Windscreens, side glass and roof share the same boundary curves.
   // Reverse the rear sheet so the shadow bias points out of the glass.
   const pane = (rear: boolean, t: number, u: number): V => {
-    const a = rear ? 1.767 : -1.13,
-      b = rear ? 0.575 : -0.31;
+    const a = rear ? rearEdge : -1.13,
+      b = rear ? span : -0.31;
     const z = lerp(a, b, t) + (rear ? -1 : 1) * (0.121 - 0.05 * t) * u * u;
-    const y = lerp(belt(z) + 0.049, 1.386, t) + 0.062 * Math.sin(t * pi) - 0.046 * t * u * u;
-    return [u * (lerp(0.808, 0.674, t) + 0.024 * Math.sin(pi * t)), y, z];
+    const y = lerp(belt(z) + 0.049, height, t) + 0.062 * Math.sin(t * pi) - 0.046 * t * u * u;
+    return [u * (lerp(0.808, utility ? 0.723 : 0.674, t) + 0.024 * Math.sin(pi * t)), y, z];
   };
   for (const rear of [true, false]) {
     const sheet = (colour: number, a: number, b: number) =>
@@ -186,7 +192,7 @@ function cabin(p: Parts) {
       paint,
       steps(10).map((t) => {
         const z = 0.148 + 0.235 * t;
-        const y = roof((z + 0.31) / 0.885, 0)[1];
+        const y = roof((z + 0.31) / (span + 0.31), 0)[1];
         return [
           [s * 0.026 * Math.sin(pi * t), y - 0.015, z],
           [0, y + 0.072 * t ** 2, z],
@@ -207,6 +213,8 @@ function cabin(p: Parts) {
     panel(paint, 0, 0.044);
     panel(glass, 0.044, 0.495);
     panel(carbon, 0.495, 0.537);
+    // Keep the glass and its trailing seal intact when the door opens.
+    if (s < 0) for (const piece of p.pieces.slice(-2)) piece.name = 'driverPane';
     panel(glass, 0.537, 0.84);
     panel(paint, 0.84, 1);
     p.strip(
@@ -220,6 +228,31 @@ function cabin(p: Parts) {
         ];
       }),
     );
+    if (utility || sedan) {
+      p.box(trim, [s * 0.926, 0.755, 0.842], [0.029, 0.035, 0.175], [0.05, 0, 0], 0.012);
+      p.box(steel, [s * 0.938, 0.759, 0.842], [0.022, 0.016, 0.144], [0.05, 0, 0], 0.007);
+      p.strip(
+        0x191d25,
+        steps(14).map((t) =>
+          [0, 0.005].map((k) => {
+            const v = 1.015 + k - 0.175 * Math.sin(t * pi);
+            return [
+              s * width(v) * (0.985 + 0.015 * Math.cos(t * 2 * pi)),
+              lerp(belt(v) - 0.096, 0.233, t),
+              v,
+            ];
+          }),
+        ),
+      );
+    }
+    if (utility) {
+      // Satin running boards, luggage rails and a floating rear spoiler.
+      p.box(trim, [s * 0.929, 0.225, 0], [0.07, 0.105, 1.964], [0, 0, 0], 0.02);
+      for (const z of [-0.06, 1.179])
+        p.box(trim, [s * 0.545, 1.705, z], [0.059, 0.112, 0.154], [0, 0, 0], 0.02);
+      p.rod(steel, [s * 0.545, 1.758, -0.093], [s * 0.545, 1.758, 1.26], 0.024);
+      p.box(trim, [s * 0.342, 1.674, 1.412], [0.685, 0.047, 0.236], [0.07, 0, 0], 0.019);
+    }
     // Mirrors have a dark lower shell, blade signal and a glazed inset.
     p.rod(trim, [0.774 * s, 0.855, -0.839], [0.963 * s, 0.956, -0.81], 0.027);
     p.box(dark, [1.008 * s, 0.963, -0.81], [0.227, 0.122, 0.15], [0, s * 0.22, 0], 0.046);
@@ -256,7 +289,7 @@ function nose(p: Parts) {
   }
 }
 
-function tail(p: Parts, running: Parts, stop: Parts, reverse: Parts) {
+function tail(p: Parts, running: Parts, stop: Parts, reverse: Parts, vehicle: Vehicle) {
   // The same shoulder curve carries the lens surround, running light,
   // brake segments and reversing lamps around both rear corners.
   const band = (
@@ -368,18 +401,20 @@ function tail(p: Parts, running: Parts, stop: Parts, reverse: Parts) {
   p.rod(0xcbd1ce, [0, 0.781, 2.164], [0, 0.781, 2.176], 0.061, 0.061, 32);
   p.rod(carbon, [0, 0.781, 2.177], [0, 0.781, 2.18], 0.049, 0.049, 32);
   for (const s of sides) p.rod(0xf6f7ff, [0, 0.757, 2.182], [s * 0.037, 0.802, 2.182], 0.008, 0.007);
-  stop.box(0xff1911, [0, 1.369, 0.706], [0.44, 0.02, 0.018]);
+  const stopPosition: V =
+    vehicle === 'suv' ? [0, 1.662, 1.535] : vehicle === 'sedan' ? [0, 1.44, 1.039] : [0, 1.369, 0.706];
+  stop.box(0xff1911, stopPosition, [0.44, 0.02, 0.018]);
 }
 
-export function grandTourer() {
+export function grandTourer(vehicle: Vehicle = 'gt') {
   const p = new Parts(),
     run = new Parts(),
     stop = new Parts(),
     reverse = new Parts();
   shell(p);
-  cabin(p);
+  cabin(p, vehicle);
   nose(p);
-  tail(p, run, stop, reverse);
+  tail(p, run, stop, reverse, vehicle);
   // Encode the individual lighting circuits as finish IDs so all parts of
   // the moving body can be submitted in one draw.
   for (const [parts, id] of [
@@ -393,7 +428,16 @@ export function grandTourer() {
       p.pieces.push(g);
     }
   }
-  return { shell: p.merge(), brake: null, axle, track, radius, w, l };
+  const geometry = p.merge();
+  let offset = 0;
+  for (const part of p.pieces) {
+    if (part.name === 'driverPane') {
+      geometry.userData.paneStart ??= offset;
+      geometry.userData.paneEnd = offset + part.attributes.position.count;
+    }
+    offset += part.attributes.position.count;
+  }
+  return { shell: geometry, brake: null, axle, track, radius, w, l };
 }
 
 // Unit-radius wheel around the X axis. All four wheels share one instanced

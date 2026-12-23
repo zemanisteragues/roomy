@@ -1,0 +1,168 @@
+.roam5 dialog.garage7 {
+  margin: auto;
+  inset: 0;
+  width: min(550px, calc(100vw - 28px));
+  max-height: calc(100dvh - 30px);
+  padding: 0;
+  border-radius: 24px;
+  background: #142028f7;
+  color: #f7f6f0;
+  overflow: auto;
+}
+.garage7::backdrop {
+  background: #03101a7a;
+  backdrop-filter: blur(5px);
+}
+.garage7 section {
+  padding: 24px;
+}
+.garageHead7,
+.garageOption7,
+.paint7,
+.paint7 > div,
+.cars7 {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+.garage7 h2 {
+  font-size: 25px;
+  letter-spacing: -0.75px;
+  margin: 0;
+}
+.garage7 .garageHead7 button {
+  padding: 8px;
+  border-radius: 50%;
+  background: #ffffff0e;
+  color: inherit;
+  display: flex;
+}
+.garage7 .cars7 {
+  margin: 18px 0;
+  align-items: stretch;
+}
+.roam5 .garage7 .cars7 button {
+  display: block;
+  flex: 1;
+  min-width: 0;
+  border: 1px solid #ffffff26;
+  border-radius: 15px;
+  background: #d1dce306;
+  color: inherit;
+  text-align: left;
+  padding: 12px;
+}
+.roam5 .garage7 .cars7 button[aria-pressed='true'] {
+  background: #ffbd5812;
+  border-color: var(--mint);
+}
+.garage7 .cars7 button:hover,
+.garage7 .garageHead7 button:hover {
+  background: #ffffff1f;
+}
+.garage7 .cars7 svg {
+  width: 100%;
+  height: auto;
+  margin-bottom: 10px;
+}
+.garage7 .cars7 strong,
+.garage7 .cars7 small {
+  display: block;
+}
+.garage7 .cars7 strong {
+  font-size: 15px;
+}
+.garage7 .cars7 small {
+  margin-top: 4px;
+  color: #bcc8ce;
+  font-size: 12px;
+}
+.garage7 .paint7,
+.garage7 .garageOption7 {
+  font-size: 14px;
+  font-weight: 600;
+  border-bottom: 1px solid #ffffff1f;
+  padding: 13px 0;
+}
+.garage7 .paint7 b {
+  font-size: 12px;
+  color: #b7c3cb;
+  font-weight: 500;
+  margin-left: 6px;
+}
+.garage7 .paint7 button {
+  padding: 0;
+  width: 28px;
+  height: 28px;
+  border: 1px solid #ffffff45;
+  display: grid;
+  place-items: center;
+  border-radius: 50%;
+  color: white;
+}
+.garage7 .paint7 button[aria-pressed='true'] {
+  outline: 2px solid var(--mint);
+  outline-offset: 2px;
+}
+.garage7 .paint7 svg {
+  filter: drop-shadow(0 1px 2px #222);
+}
+.garageOption7 select {
+  color: inherit;
+  font: inherit;
+  border: 1px solid #ffffff20;
+  background: #25333c;
+  padding: 7px 8px;
+  border-radius: 9px;
+}
+.garageOption7 input {
+  accent-color: var(--mint);
+  width: 19px;
+  height: 19px;
+}
+.garage7 .garageSave7 {
+  width: 100%;
+  border-radius: 14px;
+  margin-top: 22px;
+  padding: 14px;
+  font-weight: 700;
+  font-size: 15px;
+}
+@media (max-width: 500px) {
+  .garage7 section {
+    padding: 17px;
+  }
+  .garage7 .paint7 {
+    flex-wrap: wrap;
+    gap: 12px;
+  }
+  .roam5 .garage7 .cars7 button {
+    padding: 8px;
+  }
+  .garage7 .cars7 strong {
+    font-size: 13px;
+  }
+  .garage7 .cars7 small {
+    font-size: 11px;
+  }
+  .garage7 .cars7 {
+    gap: 5px;
+  }
+}
+.roam7 .bench7 {
+  position: absolute;
+  top: 74%;
+  left: 50%;
+  transform: translate(-50%, -50%);
+  pointer-events: auto;
+  padding: 13px 18px;
+  border-radius: 24px;
+  font-weight: 650;
+  color: var(--mint);
+}
+@media (max-width: 670px) {
+  .roam7 .bench7 {
+    top: 23%;
+  }
+}

@@ -1,6 +1,6 @@
 'use client';
 
-import { useEffect, useMemo } from 'react';
+import { useEffect, useMemo, useSyncExternalStore } from 'react';
 import { useFrame, useLoader } from '@react-three/fiber';
 import * as T from 'three';
 import { HDRLoader } from 'three/addons/loaders/HDRLoader.js';
@@ -23,9 +23,31 @@ import { suspension, wheelAngle, wheelTravel } from '../v006/vehicle/ride';
 import { atmosphere } from '../../lib/v006/atmosphere';
 import { grandTourer, alloy } from '../v006/vehicle/body';
 import { lacquer, updateFinish } from '../v006/vehicle/finish';
+import {
+  garage,
+  defaultGarage,
+  subscribeGarage,
+  paints,
+  type Vehicle,
+  type Paint,
+} from '../../lib/v007/vehicle';
+import type { Suspension } from '../../lib/v007/suspension';
+import type { Impact } from '../../lib/v005/handling';
+import { streetReflection } from '../v007/reflections';
+import { damage, hinge } from '../v007/coachwork';
 import type { Height } from '../../lib/v006/terrain';
 
-type Motion = { speed: number; steering: number; braking?: boolean; active?: boolean };
+type Motion = {
+  speed: number;
+  steering: number;
+  braking?: boolean;
+  active?: boolean;
+  immersed?: boolean;
+  impact?: Impact | null;
+  paused?: boolean;
+  handbrake?: boolean;
+  suspension?: Suspension;
+};
 
 // The shared shell marks paint, glass and accessories in its finish
 // attribute. A separate clear coat lets the ruby base keep its colour
@@ -105,7 +127,7 @@ function enamel(probe: T.Texture) {
   return mat;
 }
 
-function plate(boston = false) {
+function plate(boston = false, modern = false, v008 = false) {
   const canvas = document.createElement('canvas');
   canvas.width = 512;
   canvas.height = 254;
@@ -125,7 +147,7 @@ function plate(boston = false) {
   c.font = 'bold 112px monospace';
   if (boston) {
     c.font = '900 134px Arial';
-    c.fillText('RM 006', 256, 184, 460);
+    c.fillText(v008 ? 'RM 008' : modern ? 'RM 007' : 'RM 006', 256, 184, 460);
     for (const x of [47, 465]) {
       c.fillStyle = '#677480';
       c.beginPath();
@@ -217,9 +239,16 @@ function contactShadow(w: number, l: number, track: number, axle: number) {
   return new T.Mesh(g, new T.MeshBasicMaterial({ vertexColors: true, transparent: true, depthWrite: false }));
 }
 
-function coupe(probe: T.Texture, boston: boolean, ground?: Height) {
+function coupe(
+  probe: T.Texture,
+  boston: boolean,
+  ground?: Height,
+  vehicle?: Vehicle,
+  finish?: Paint,
+  v008 = false,
+) {
   const root = new T.Group();
-  const model = boston ? grandTourer() : build('sport');
+  const model = boston ? grandTourer(vehicle) : build('sport');
   const { radius, axle, track, l, w } = model;
   const effects = new T.Vector3();
   let shell = model.shell;
@@ -229,8 +258,17 @@ function coupe(probe: T.Texture, boston: boolean, ground?: Height) {
     model.shell.dispose();
     trimParts.dispose();
   }
-  const body = new T.Mesh(shell, boston ? lacquer(probe, effects) : enamel(probe));
+  const probeView = vehicle ? streetReflection(window.matchMedia('(pointer: coarse)').matches) : null;
+  const body = new T.Mesh(
+    shell,
+    boston
+      ? lacquer(probe, effects, finish ? new T.Color(paints[finish]) : undefined, probeView?.uniforms)
+      : enamel(probe),
+  );
   body.castShadow = body.receiveShadow = true;
+  const door = vehicle ? hinge(shell, body.material) : undefined;
+  if (door) body.add(door.pin);
+  const dent = vehicle ? damage(shell) : undefined;
   const brake =
     model.brake &&
     new T.Mesh(
@@ -239,7 +277,11 @@ function coupe(probe: T.Texture, boston: boolean, ground?: Height) {
     );
   const tag = new T.Mesh(
     new T.PlaneGeometry(boston ? 0.39 : 0.37, boston ? 0.199 : 0.184),
-    new T.MeshStandardMaterial({ map: plate(boston), roughness: 0.39, emissive: boston ? 0x121418 : 0 }),
+    new T.MeshStandardMaterial({
+      map: plate(boston, !!vehicle, v008),
+      roughness: 0.39,
+      emissive: boston ? 0x121418 : 0,
+    }),
   );
   if (boston) {
     tag.position.set(0, 0.489, 2.214);
@@ -254,7 +296,7 @@ function coupe(probe: T.Texture, boston: boolean, ground?: Height) {
   wheels.instanceMatrix.setUsage(T.DynamicDrawUsage);
   wheels.receiveShadow = true;
   wheels.castShadow = boston;
-  root.name = boston ? 'Boston GT' : 'Coupe';
+  root.name = vehicle ? 'Roam ' + vehicle : boston ? 'Boston GT' : 'Coupe';
   root.add(contact, body, wheels);
   (boston ? body : root).add(tag);
   if (brake) root.add(brake);
@@ -275,12 +317,17 @@ function coupe(probe: T.Texture, boston: boolean, ground?: Height) {
   const q = new T.Quaternion(),
     pos = new T.Vector3(),
     scale = new T.Vector3().setScalar(radius);
-  const springs = boston ? suspension(axle, track) : null;
+  const springs = boston && !vehicle ? suspension(axle, track) : null;
   let roll = 0,
     differential = 0,
+    rearRoll = 0,
+    rearDifferential = 0,
     lastSteer = NaN,
     lastSpeed = 0;
-  function update({ speed, steering, braking, active }: Motion, dt: number) {
+  function update(
+    { speed, steering, braking, active, immersed, impact, paused, handbrake, suspension: ride }: Motion,
+    dt: number,
+  ) {
     if (brake) brake.visible = Math.abs(speed) < 0.03 || Math.abs(speed) < Math.abs(lastSpeed) - 0.003;
     let metres = speed * dt;
     if (boston && !root.parent?.visible) {
@@ -289,6 +336,12 @@ function coupe(probe: T.Texture, boston: boolean, ground?: Height) {
       return;
     }
     if (boston || ground) root.updateWorldMatrix(true, false);
+    if (vehicle) {
+      body.visible = !active || !!immersed || garage().view !== 'Cockpit';
+      wheels.visible = body.visible;
+      door!.update(!!active, paused ? 0 : dt, speed);
+      dent!(impact, root.matrixWorld);
+    }
     const changed = !previous.equals(root.matrixWorld);
     if (boston) {
       // Use signed travel for wheel rotation and parallax, so both stop
@@ -301,12 +354,22 @@ function coupe(probe: T.Texture, boston: boolean, ground?: Height) {
       metres = speed && !reset ? travel : 0;
       if (metres) {
         const turn = Math.atan2(p[8] * q[10] - p[10] * q[8], p[10] * q[10] + p[8] * q[8]);
-        differential = (differential - (turn * track) / radius) % (2 * pi);
+        const spin = (turn * track) / radius;
+        differential = (differential - spin) % (2 * pi);
+        if (vehicle && !handbrake) {
+          // The parking brake locks the rear wheels only. Keep their
+          // accumulated angles so the spokes do not snap on release.
+          rearRoll = (rearRoll - metres / radius) % (2 * pi);
+          rearDifferential = (rearDifferential - spin) % (2 * pi);
+        }
       }
       tag.material.emissiveIntensity = 0.008 + 0.265 * atmosphere.night.value;
-      if (reset || changed || speed === 0) springs!.update(body, speed, steering, dt, reset);
+      if (ride) {
+        body.rotation.set(ride.pitch, 0, ride.roll);
+        body.position.set(ride.pivot * ride.roll, ride.height, -ride.pivot * ride.pitch);
+      } else if (reset || changed || speed === 0) springs?.update(body, speed, steering, dt, reset);
       updateFinish(effects, !!braking, speed, metres, dt);
-      projectLights(active ? root.matrixWorld : null, effects);
+      projectLights(active && !immersed ? root.matrixWorld : null, effects);
     }
     if (ground && root.parent?.visible && changed) {
       up.set(0, 1, 0).transformDirection(root.matrixWorld);
@@ -329,13 +392,16 @@ function coupe(probe: T.Texture, boston: boolean, ground?: Height) {
         const travel = ground ? wheelTravel(root.matrixWorld, x, z, ground) : 0;
         pos.set(x, radius + travel, z);
         const turn = boston ? wheelAngle(steering, x, 2 * axle) : steering;
-        q.setFromEuler(rot.set(roll * s + differential, (s < 0 ? pi : 0) + (axis < 0 ? turn : 0), 0));
+        const spin = vehicle && axis > 0 ? rearRoll * s + rearDifferential : roll * s + differential;
+        q.setFromEuler(rot.set(spin, (s < 0 ? pi : 0) + (axis < 0 ? turn : 0), 0));
         wheels.setMatrixAt(i++, matrix.compose(pos, q, scale));
       }
     wheels.instanceMatrix.needsUpdate = true;
   }
   function dispose() {
     if (boston) projectLights(null, effects);
+    probeView?.dispose();
+    door?.dispose();
     wheels.dispose();
     tag.material.map?.dispose();
     for (const m of [wheels, body, contact, brake, tag]) {
@@ -344,21 +410,35 @@ function coupe(probe: T.Texture, boston: boolean, ground?: Height) {
       m.material.dispose();
     }
   }
-  return { root, update, dispose };
+  return { root, update, dispose, probeView };
 }
 
 export function PlayerCar({
   motion,
   boston = false,
+  modern = false,
+  v008 = false,
   ground,
 }: {
   motion: Motion;
   boston?: boolean;
+  modern?: boolean;
+  v008?: boolean;
   ground?: Height;
 }) {
   const probe = useLoader(HDRLoader, '/v003/reflections.hdr');
-  const car = useMemo(() => coupe(probe, boston, ground), [probe, boston, ground]);
+  const preference = useSyncExternalStore(subscribeGarage, garage, defaultGarage);
+  const vehicle = modern ? preference.vehicle : undefined;
+  const finish = modern ? preference.paint : undefined;
+  const car = useMemo(
+    () => coupe(probe, boston, ground, vehicle, finish, v008),
+    [probe, boston, ground, vehicle, finish, v008],
+  );
   useEffect(() => car.dispose, [car]);
   useFrame((_, dt) => car.update(motion, dt));
+  useFrame(
+    ({ gl, scene }, dt) => car.probeView?.update(gl, scene, car.root, !!motion.active, !!motion.paused, dt),
+    0.6,
+  );
   return <primitive object={car.root} dispose={null} />;
 }

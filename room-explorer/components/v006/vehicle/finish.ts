@@ -1,4 +1,5 @@
 import * as T from 'three';
+import { reflectionGLSL, type streetReflection } from '../../v007/reflections';
 import { atmosphere } from '../../../lib/v006/atmosphere';
 
 // The three uniform channels carry brake intensity, reverse intensity
@@ -18,15 +19,26 @@ export function updateFinish(
 
 // The colour coat and the exposed clear lacquer reflect different amounts
 // of sky. Filter highlights at grazing angles to keep them stable in motion.
-export function lacquer(probe: T.Texture, effects: T.Vector3) {
+export function lacquer(
+  probe: T.Texture,
+  effects: T.Vector3,
+  finish?: T.Color,
+  probeUniforms?: ReturnType<typeof streetReflection>['uniforms'],
+) {
   const mat = new T.MeshPhysicalMaterial({
     vertexColors: true,
     side: T.DoubleSide,
     clearcoat: 0.88,
     clearcoatRoughness: 0.19,
   });
+  mat.customProgramCacheKey = () => (probeUniforms ? 'local-lacquer' : 'street-lacquer');
   mat.onBeforeCompile = (s) => {
+    if (probeUniforms) Object.assign(s.uniforms, probeUniforms);
     s.uniforms.street = { value: probe };
+    s.uniforms.coat = { value: finish ?? new T.Color(0.511, 0.022, 0.022) };
+    s.uniforms.shade = {
+      value: finish ? finish.clone().multiplyScalar(0.57) : new T.Color(0.311, 0.007, 0.011),
+    };
     s.uniforms.effects = { value: effects };
     s.uniforms.night = atmosphere.night;
     s.uniforms.wet = atmosphere.wet;
@@ -41,7 +53,10 @@ export function lacquer(probe: T.Texture, effects: T.Vector3) {
       );
     s.fragmentShader =
       header +
-      'uniform sampler2D street; uniform vec3 effects; uniform float night, wet, snow;\n' +
+      (probeUniforms
+        ? 'uniform bool useProbe; uniform mat4 probeMatrix; uniform sampler2D blockMap;\n'
+        : '') +
+      'uniform sampler2D street; uniform vec3 effects,coat,shade; uniform float night, wet, snow;\n' +
       s.fragmentShader
         .replace(
           '#include <color_fragment>',
@@ -51,7 +66,7 @@ export function lacquer(probe: T.Texture, effects: T.Vector3) {
         bool glazing=finishID.z< -1.5;
         if(paint) {
           float hem=smoothstep(.25,.89,localPoint.y);
-          diffuseColor.rgb=mix(vec3(.311,.007,.011),vec3(.511,.022,.022),hem);
+          diffuseColor.rgb=mix(shade,coat,hem);
         }`,
         )
         .replace(
@@ -102,6 +117,7 @@ export function lacquer(probe: T.Texture, effects: T.Vector3) {
           float band=sin(6.*effects.z+lookup.x*9.+lookup.y*2.);
           float strip=smoothstep(.85,1.,band)*smoothstep(.29,.75,abs(lookup.x));
           panorama+=night*strip*vec3(.31,.17,.071);
+          ${probeUniforms ? reflectionGLSL : ''}
           float rim=pow(1.-clamp(dot(eye,normal),0.,1.),3.);
           float brightest=max(outgoingLight.r,max(outgoingLight.g,outgoingLight.b));
           if(paint){

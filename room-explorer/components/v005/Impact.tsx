@@ -11,14 +11,17 @@ const { smoothstep } = T.MathUtils;
 
 // Apply a damped suspension response after the normal chase pose is set.
 // Neither the car's simulated heading nor the camera's clearance is changed.
-export function recoil(hit: Hit, yaw: number, body: T.Group, camera: T.Camera, reduced: boolean) {
+export function recoil(hit: Hit, yaw: number, body: T.Group | null, camera: T.Camera, reduced: boolean) {
   if (hit.time >= 0.75) return;
   const { nx, nz, speed, time: t } = hit;
   const forward = nx * Math.sin(yaw) - nz * Math.cos(yaw);
   const right = nx * Math.cos(yaw) + nz * Math.sin(yaw);
   const load = smoothstep(speed, 0.9, 12) * Math.exp(-7 * t) * Math.sin(22 * t);
-  body.rotation.x = 0.033 * forward * load;
-  body.rotation.z = 0.05 * right * load;
+  // v007 applies the impulse to the sprung shell, leaving the wheel plane intact.
+  if (body) {
+    body.rotation.x = 0.033 * forward * load;
+    body.rotation.z = 0.05 * right * load;
+  }
   if (reduced || speed < 3) return;
   const jolt = smoothstep(speed, 3, 13) * Math.exp(-10 * t) * Math.sin(34 * t);
   camera.position.y += 0.072 * jolt;
