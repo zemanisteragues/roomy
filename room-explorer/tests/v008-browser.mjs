@@ -31,9 +31,47 @@ function inspect(blockGPU) {
           });
         }
       }
+      if (window.sampleFacade && !target && scene.material?.defines?.ROAM8) {
+        window.sampleFacade(gl.getContext());
+        delete window.sampleFacade;
+      }
       return result;
     };
   });
+}
+
+// At this viewport Low reuses a depth texel for some pairs of display
+// columns. Check that those pairs do not form dark lines on Beacon Hill.
+async function checkFacade(p) {
+  await p.evaluate(() => {
+    window.sampleFacade = (gl) => {
+      const x0 = 1100,
+        w = 334,
+        h = 210;
+      const pixels = new Uint8Array(w * h * 4);
+      gl.readPixels(x0, gl.drawingBufferHeight - 360, w, h, gl.RGBA, gl.UNSIGNED_BYTE, pixels);
+      const columns = new Float64Array(w);
+      for (let i = 0; i < pixels.length; i += 4) {
+        columns[(i / 4) % w] += (pixels[i] + pixels[i + 1] + pixels[i + 2]) / (3 * h);
+      }
+      const source = (x) => Math.floor(((x0 + x + 0.5) * window.frame8.width) / gl.drawingBufferWidth);
+      const pair = (x) => (columns[x] + columns[x + 1]) / 2;
+      let sum = 0,
+        pairs = 0;
+      for (let x = 2; x < w - 3; x += 2) {
+        if (source(x) !== source(x + 1)) continue;
+        sum += (pair(x - 2) + pair(x + 2)) / 2 - pair(x);
+        pairs++;
+      }
+      window.facade8 = { contrast: sum / pairs, pairs, brightest: Math.max(...columns) };
+    };
+  });
+  const sample = await p.waitForFunction(() => window.facade8);
+  const { contrast, pairs, brightest } = await sample.jsonValue();
+  assert.ok(brightest > 20, 'facade readback was blank');
+  assert.ok(pairs > 10, 'expected scaled depth samples');
+  assert.ok(Math.abs(contrast) < 4, 'repeated depth samples caused striping: ' + contrast);
+  logs.push({ contrast, pairs });
 }
 
 async function page(fallback = false, mobile = false) {
@@ -78,6 +116,7 @@ async function probe(p) {
 
 try {
   const p = await page();
+  await p.setViewportSize({ width: 1437, height: 805 });
   const key = (k) => p.keyboard.press(k);
   const main = p.locator('main');
   const dialog = p.getByRole('dialog', { name: 'Graphics quality' });
@@ -89,6 +128,8 @@ try {
   await key('q');
   await control('Low').click();
   await p.waitForFunction(() => window.frame8.width < innerWidth);
+  await checkFacade(p);
+  await p.setViewportSize(viewport);
   await control('High').click();
   await p.waitForFunction(() => window.frame8.width > innerWidth);
   const high = await p.evaluate(() => window.frame8);

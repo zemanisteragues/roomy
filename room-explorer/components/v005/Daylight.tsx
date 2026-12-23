@@ -30,45 +30,59 @@ uniform vec2 clipRange;
 varying vec2 uv0;
 ${optics}
 ${edgeResolve}
+vec2 depthUV(vec2 uv) {
+  #ifdef ROAM8
+    // Depth uses nearest filtering. Reconstruct the ray at the sampled
+    // texel's center even when the display and scene resolutions differ.
+    return (floor(uv*vec2(textureSize(depthMap,0)))+.5)*texel;
+  #else
+    return uv;
+  #endif
+}
 vec3 eye(vec2 p) {
-  float z=texture2D(depthMap,p).x;
+  float z=textureLod(depthMap,p,0.).x;
   float d=clipRange.x/(1.-z*clipRange.y);
   return vec3((2.*p-1.)*lens,-1.)*d;
 }
-float occlusion(vec3 pos,vec3 n) {
+float occlusion(vec2 uv,vec3 pos,vec3 n) {
   float radius=clamp(.08*abs(pos.z),.28,1.05);
   float area=min(.069,radius/(2.*lens.y*abs(pos.z)));
   float result=0.;
   vec2 dir=vec2(.8,.6);
   for(int i=0;i<AO_SAMPLES;i++){
     float k=(float(i)+.8)/float(AO_SAMPLES);
-    vec3 delta=eye(uv0+dir*vec2(lens.y/lens.x,1.)*area*(k*k+.07))-pos;
+    vec3 delta=eye(depthUV(uv+dir*vec2(lens.y/lens.x,1.)*area*(k*k+.07)))-pos;
     float d=max(length(delta),.0001);
     result+=max(0.,dot(n,delta)/d-.115)*(1.-smoothstep(radius*.34,radius,d));
     dir=mat2(-.73737,.67549,-.67549,-.73737)*dir;
   }
   return clamp(1.-result*(2.016/float(AO_SAMPLES)),.52,1.);
 }
+#ifdef BOSTON
+vec3 surfaceStep(vec2 uv,vec3 p,vec3 slope,vec2 axis) {
+  // Display neighbors can share a depth texel after upscaling. In that
+  // case, or across a silhouette, use a real neighboring surface sample.
+  if(slope!=vec3(0.) && abs(slope.z)<=-.01*p.z) return slope;
+  vec3 back=p-eye(uv-axis);
+  vec3 ahead=eye(uv+axis)-p;
+  if(any(lessThan(uv-axis,vec2(0.)))) return ahead;
+  if(any(greaterThan(uv+axis,vec2(1.)))) return back;
+  return abs(back.z)<abs(ahead.z) ? back : ahead;
+}
+#endif
 void main() {
-  vec3 p=eye(uv0);
+  vec2 uv=depthUV(uv0);
+  vec3 p=eye(uv);
   vec3 dx=dFdx(p), dy=dFdy(p);
   #ifdef BOSTON
-    // A derivative across a window, silhouette or lamppost connects two
-    // unrelated surfaces. Choose the continuous side of the pixel for AO.
-    if(p.z > -54. && abs(dx.z) > -.01*p.z) {
-      vec3 left=p-eye(uv0-vec2(texel.x,0.));
-      vec3 right=eye(uv0+vec2(texel.x,0.))-p;
-      dx=abs(left.z)<abs(right.z) ? left : right;
-    }
-    if(p.z > -54. && abs(dy.z) > -.01*p.z) {
-      vec3 below=p-eye(uv0-vec2(0.,texel.y));
-      vec3 above=eye(uv0+vec2(0.,texel.y))-p;
-      dy=abs(below.z)<abs(above.z) ? below : above;
+    if(p.z >= -85.) {
+      dx=surfaceStep(uv,p,dx,vec2(texel.x,0.));
+      dy=surfaceStep(uv,p,dy,vec2(0.,texel.y));
     }
   #endif
-  vec3 n=normalize(cross(dx,dy));
+  vec3 n=p.z >= -85. ? normalize(cross(dx,dy)) : vec3(0.,0.,1.);
   float shadow=1.;
-  if(p.z> -54.)shadow=mix(occlusion(p,n),1.,smoothstep(24.,54.,-p.z));
+  if(p.z> -54.)shadow=mix(occlusion(uv,p,n),1.,smoothstep(24.,54.,-p.z));
   vec4 source=texture2D(sceneMap,uv0);
   vec3 linear=source.rgb;
   #ifdef ROAM8
