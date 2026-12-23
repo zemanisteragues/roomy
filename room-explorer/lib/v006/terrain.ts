@@ -4,12 +4,16 @@ type Extent = { left: number; right: number; top: number; bottom: number };
 
 // Match the diagonals of the 2 m terrain grid. Use the same coordinates for the
 // surface, camera, player, building entrances and the four vehicle wheels.
-export function elevation(bounds: Extent, data: ArrayBuffer) {
+export function elevation(bounds: Extent, data: ArrayBuffer | Int16Array) {
   const width = (bounds.right - bounds.left) / 2 + 1;
   const height = (bounds.bottom - bounds.top) / 2 + 1;
   if (data.byteLength !== width * height * 2) throw Error('Incomplete terrain grid');
-  const grid = new Int16Array(data);
-  for (let i = 0; i < grid.length; i += width) for (let k = i + 1; k < i + width; k++) grid[k] += grid[k - 1];
+  // v008 hands over an already decoded view. Keep it live so tunnel
+  // excavation and collision queries work against exactly the same grid.
+  const grid = data instanceof Int16Array ? data : new Int16Array(data);
+  if (!(data instanceof Int16Array))
+    for (let i = 0; i < grid.length; i += width)
+      for (let k = i + 1; k < i + width; k++) grid[k] += grid[k - 1];
   return (x: number, z: number) => {
     const u = Math.max(0, Math.min(width - 1, (x - bounds.left) * 0.5));
     const v = Math.max(0, Math.min(height - 1, (z - bounds.top) * 0.5));
