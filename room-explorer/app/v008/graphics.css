@@ -1,0 +1,167 @@
+.graphics7 .tuning8 {
+  border-top: 1px solid var(--rule);
+  padding: 14px 0 16px;
+  display: grid;
+  gap: 12px;
+  font-size: 14px;
+}
+.tuning8 > div,
+.tuning8 label,
+.tuning8 small {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+.tuning8 [role='group'] {
+  display: flex;
+  gap: 4px;
+  background: #09151d77;
+  border-radius: 11px;
+  padding: 4px;
+}
+.roam7 .tuning8 button {
+  min-height: 32px;
+  padding: 0 10px;
+  color: inherit;
+  font-size: 13px;
+  font-weight: 650;
+  border-radius: 8px;
+}
+.roam7 .tuning8 button[aria-pressed='true'] {
+  background: var(--mint);
+  color: #221a0f;
+}
+.tuning8 input {
+  accent-color: var(--mint);
+  width: 17px;
+  height: 17px;
+  cursor: pointer;
+}
+.tuning8 small {
+  font-size: 12px;
+  color: #bfd0d5;
+}
+.tuning8 b {
+  font-weight: 600;
+  color: var(--sea);
+}
+.roam7 .timing8 {
+  position: absolute;
+  pointer-events: none;
+  top: calc(var(--edge) + 58px);
+  left: var(--pad);
+  font:
+    600 12px/1.25 ui-monospace,
+    monospace;
+  font-variant-numeric: tabular-nums;
+  color: #9bf1d2;
+  padding: 7px 10px;
+  border: 1px solid #ffffff24;
+  border-radius: 9px;
+  background: #0c1822de;
+}
+.timing8 span {
+  margin-left: 6px;
+  color: #e4e8e9;
+}
+/* Street navigation has a wider toolbar than the apartment tour. */
+@media (min-width: 761px) and (max-width: 1800px) {
+  .roam7[data-version='v008']:is([data-mode='walk'], [data-mode='drive']) .hudLocation {
+    top: calc(var(--edge) + 57px);
+  }
+}
+@media (min-width: 1801px) {
+  .roam7[data-version='v008'] .hudLocation {
+    max-width: min(39vw, 100vw - 1490px);
+  }
+}
+@media (max-width: 900px) and (min-height: 531px) {
+  .roam7 .timing8 {
+    top: calc(var(--edge) + 132px);
+    left: 50%;
+    transform: translateX(-50%);
+    white-space: nowrap;
+  }
+}
+@media (max-width: 425px) {
+  .roam7[data-version='v008'] .identity5 .brand {
+    display: none;
+  }
+}
+@media (max-width: 389px) {
+  .roam7[data-version='v008'] .hud4 header nav {
+    gap: 2px;
+  }
+  .roam7[data-version='v008'] .hud4 header nav button:last-child {
+    margin-left: 37px;
+  }
+  .roam7[data-version='v008']:not(.hide-ui) .eye4 {
+    right: calc(var(--pad) + 37px);
+    width: 35px;
+    min-width: 35px;
+    height: 35px;
+    min-height: 35px;
+  }
+}
+@media (max-width: 375px) {
+  /* Clicking the scene still captures a mouse on a narrow desktop. */
+  .roam7[data-version='v008'] .hud4 header nav .capture7 {
+    display: none;
+  }
+}
+
+.roam7 .recovery8 {
+  position: absolute;
+  bottom: var(--edge);
+  left: 50%;
+  transform: translateX(-50%);
+  display: flex;
+  align-items: center;
+  gap: 14px;
+  padding: 10px 10px 10px 18px;
+  border-radius: 22px;
+  white-space: nowrap;
+  background: #0e1c24e6;
+  font-size: 15px;
+}
+.recovery8 > svg {
+  color: var(--sea);
+  width: 25px;
+  height: 25px;
+}
+.recovery8 span {
+  display: block;
+  color: #cedce3;
+  margin-top: 2px;
+  font-size: 13px;
+}
+.roam7 .recovery8 .mint {
+  border-radius: 15px;
+  min-height: 44px;
+  padding: 0 15px;
+  pointer-events: auto;
+}
+.recovery8 kbd {
+  border: 1px solid #30261b55;
+  border-radius: 5px;
+  padding: 2px 5px;
+  font: 600 11px var(--mfont);
+}
+@media (max-width: 440px) {
+  .roam7 .recovery8 {
+    gap: 9px;
+    padding: 8px 8px 8px 13px;
+  }
+  .recovery8 > svg,
+  .recovery8 kbd {
+    display: none;
+  }
+  .roam7 .recovery8 .mint {
+    font-size: 13px;
+    padding: 0 11px;
+  }
+  .recovery8 span {
+    font-size: 12px;
+  }
+}
